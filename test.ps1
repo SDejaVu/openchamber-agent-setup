@@ -1,0 +1,541 @@
+# Smoke tests for OpenChamber Agent Setup 1.2.0. ASCII-only source.
+$ErrorActionPreference = 'Stop'
+$Project = $PSScriptRoot
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.0.exe'
+if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
+
+$Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
+$oldKit = Join-Path $Base 'fresh-profile\.config\openchamber\ru-patch'
+$oldPidFile = Join-Path $oldKit 'watch-ru.pid'
+if (Test-Path -LiteralPath $oldPidFile) {
+    try {
+        $oldPid = [int](Get-Content -LiteralPath $oldPidFile -Raw).Trim()
+        if ($oldPid -gt 0) { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue }
+    } catch { }
+}
+if (Test-Path -LiteralPath $Base) { Remove-Item -LiteralPath $Base -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $Base | Out-Null
+
+$script:pass = 0
+function Assert-True($Condition, [string]$Message) {
+    if (-not $Condition) { throw ("ASSERT FAILED: " + $Message) }
+    $script:pass++
+}
+function Assert-File([string]$Path, [string]$Message) {
+    Assert-True (Test-Path -LiteralPath $Path -PathType Leaf) ($Message + " (" + $Path + ")")
+}
+function Assert-NoFile([string]$Path, [string]$Message) {
+    Assert-True (-not (Test-Path -LiteralPath $Path)) ($Message + " (" + $Path + ")")
+}
+function Read-Utf8([string]$Path) { return [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8) }
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+function New-FakeOllama([string]$Root) {
+    $dir = Join-Path $Root 'AppData\Local\Programs\Ollama'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $exe = Join-Path $dir 'ollama.exe'
+    Write-Utf8NoBom $exe 'fake ollama for tests'
+    return $exe
+}
+
+$HomeDir = $env:USERPROFILE
+$LiveAssets = Join-Path $env:LOCALAPPDATA 'Programs\@openchamberelectron\resources\web-dist\assets'
+$LiveRuKit = Join-Path $HomeDir '.config\openchamber\ru-patch'
+$LiveKatex = Get-ChildItem -LiteralPath $LiveAssets -Filter 'katex.min-*.js' | Select-Object -First 1
+if (-not $LiveKatex) { throw 'Live katex bundle not found' }
+$KatexName = $LiveKatex.Name
+$KatexBase = [System.IO.Path]::GetFileNameWithoutExtension($KatexName)
+$KatexBackup = Join-Path $LiveRuKit ("backup-auto\{0}\{1}" -f $KatexBase, $KatexName)
+if (-not (Test-Path -LiteralPath $KatexBackup)) { throw "Live original katex backup not found: $KatexBackup" }
+if ((Read-Utf8 $KatexBackup).Contains('import("./ru-RU.js")')) { throw 'Live katex backup is already patched' }
+$LivePen = Get-ChildItem -LiteralPath $LiveAssets -Filter 'penDragRelay-*.js' | Select-Object -First 1
+if (-not $LivePen) { throw 'Live penDragRelay bundle not found' }
+$PenName = $LivePen.Name
+$PenBackup = Join-Path $LiveRuKit ("backup-auto\{0}\{1}" -f $KatexBase, $PenName)
+if (-not (Test-Path -LiteralPath $PenBackup)) { throw "Live original penDragRelay backup not found: $PenBackup" }
+if ((Read-Utf8 $PenBackup).Contains('import("./ru-flavor.js")')) { throw 'Live penDragRelay backup is already patched' }
+
+$OwnerName = $null
+$OwnerOriginal = $null
+foreach ($f in Get-ChildItem -LiteralPath $LiveAssets -Filter 'index-*.js') {
+    $t = Read-Utf8 $f.FullName
+    if ($t.Contains('en:"en-US"') -and $t.Contains('de:"de-DE"')) {
+        $OwnerName = $f.Name
+        $OwnerOriginal = $t.Replace('ru:"ru-RU",', '')
+        break
+    }
+}
+if (-not $OwnerName) { throw 'Live locale map owner not found' }
+
+function New-FakeApp([string]$Dir) {
+    $assets = Join-Path $Dir 'resources\web-dist\assets'
+    New-Item -ItemType Directory -Force -Path $assets | Out-Null
+    Copy-Item -LiteralPath $KatexBackup -Destination (Join-Path $assets $KatexName) -Force
+    Copy-Item -LiteralPath $PenBackup -Destination (Join-Path $assets $PenName) -Force
+    Write-Utf8NoBom (Join-Path $assets $OwnerName) $OwnerOriginal
+    return $assets
+}
+
+function Invoke-Setup([string]$Root, [string]$App, [string]$Log, [string]$Components = '', [string[]]$Extra = @()) {
+    $argList = @('/silent', ('/root=' + $Root), ('/app=' + $App), ('/log=' + $Log))
+    if ($Components -ne '') { $argList += ('/components=' + $Components) }
+    if ($Extra.Count -gt 0) { $argList += $Extra }
+    $p = Start-Process -FilePath $Exe -ArgumentList $argList -Wait -PassThru
+    return $p.ExitCode
+}
+
+function Assert-KatexPatched([string]$Assets, [string]$Label) {
+    $t = Read-Utf8 (Join-Path $Assets $KatexName)
+    Assert-True ($t.Contains('import("./ru-RU.js")')) ($Label + ': import ru-RU')
+    $list = [regex]::Match($t, '\["en","de","fr",[^\]]*\]')
+    Assert-True ($list.Success -and $list.Value.Contains('"ru"')) ($Label + ': ru in language list')
+    $map = [regex]::Match($t, '\{en:"common\.language\.english",[^}]*\}')
+    Assert-True ($map.Success -and $map.Value.Contains('ru:"common.language.russian"')) ($Label + ': ru label map')
+    Assert-True ($t.Contains('"common.language.russian":"\u0420\u0443\u0441\u0441\u043a\u0438\u0439"')) ($Label + ': Russian label in base dictionary')
+    Assert-True ($t.Contains('if(t==="ru"||t.startsWith("ru-"))return"ru";')) ($Label + ': ru locale detection')
+}
+
+function Assert-CuaInstalled([string]$Root, [string]$Label) {
+    $bin = Join-Path $Root 'AppData\Local\Programs\Cua\cua-driver\bin'
+    foreach ($f in @('cua-driver.exe', 'cua-driver-uia.exe', 'cua-cursor-theme.exe')) {
+        Assert-File (Join-Path $bin $f) ($Label + ': cua binary ' + $f)
+    }
+    Assert-File (Join-Path $Root '.cua-driver\skills\cua-driver\SKILL.md') ($Label + ': cua skill installed')
+    $cuaExe = Join-Path $bin 'cua-driver.exe'
+    $out = & $cuaExe --version 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $out -match 'cua-driver\s+\d') ($Label + ': copied cua-driver.exe runs (--version)')
+}
+
+$sqliteExe = (Get-Command sqlite3 -ErrorAction SilentlyContinue).Source
+if (-not $sqliteExe) { throw 'sqlite3.exe not found on test machine' }
+function New-CredDb([string]$Root) {
+    $dbDir = Join-Path $Root '.local\share\opencode'
+    New-Item -ItemType Directory -Force -Path $dbDir | Out-Null
+    $db = Join-Path $dbDir 'opencode.db'
+    $schema = @'
+CREATE TABLE credential (
+  id text PRIMARY KEY,
+  integration_id text,
+  label text NOT NULL,
+  value text NOT NULL,
+  connector_id text,
+  method_id text,
+  active integer,
+  time_created integer NOT NULL,
+  time_updated integer NOT NULL
+);
+'@
+    $schema | & $sqliteExe $db
+    if ($LASTEXITCODE -ne 0) { throw 'failed to create test credential db' }
+    return $db
+}
+function Invoke-Sql([string]$Db, [string]$Sql) {
+    $Sql | & $sqliteExe $Db
+    if ($LASTEXITCODE -ne 0) { throw ('sqlite failed: ' + $Sql) }
+}
+function Get-CredRows([string]$Db) {
+    $out = & $sqliteExe -json $Db "SELECT id,integration_id,label,value,active FROM credential ORDER BY integration_id, active DESC, id;"
+    if (-not $out) { return @() }
+    $json = ($out -join "`n")
+    if (-not $json.Trim()) { return @() }
+    $parsed = $json | ConvertFrom-Json
+    $list = New-Object System.Collections.ArrayList
+    foreach ($item in $parsed) { [void]$list.Add($item) }
+    return $list.ToArray()
+}
+
+# ---------- Test 1: fresh install without Ollama, without API keys ----------
+Write-Host 'Test 1: fresh install (no Ollama, skip API, with CUA)...'
+$fresh = Join-Path $Base 'fresh-profile'
+$freshApp = Join-Path $Base 'fresh-app'
+$freshAssets = New-FakeApp $freshApp
+$freshLog = Join-Path $Base 'fresh.log'
+$code = Invoke-Setup $fresh $freshApp $freshLog
+Assert-True ($code -eq 0) "fresh install exit code 0 (got $code)"
+$log = Read-Utf8 $freshLog
+Assert-True ($log -notmatch '\[!\]') 'fresh install has no warnings'
+$oc = Join-Path $fresh '.config\opencode'
+Assert-File (Join-Path $oc 'AGENTS.md') 'AGENTS.md installed'
+$agentsMd = Read-Utf8 (Join-Path $oc 'AGENTS.md')
+Assert-True ($agentsMd.Contains($fresh)) 'AGENTS.md paths adapted to target profile'
+Assert-True ($agentsMd.Contains('token-budget')) 'AGENTS.md contains token-budget block'
+Assert-File (Join-Path $oc 'output-style.md') 'output-style.md installed'
+Assert-File (Join-Path $oc 'scripts\token-budget.ps1') 'token-budget script installed'
+Assert-File (Join-Path $oc 'scripts\Install-ClaudeLike.ps1') 'ClaudeLike installer script installed'
+Assert-True ((Get-ChildItem (Join-Path $oc 'commands') -Filter '*.md').Count -eq 14) 'commands installed without free/normal (no Ollama)'
+Assert-NoFile (Join-Path $oc 'commands\free.md') 'no Ollama: free command not installed'
+Assert-NoFile (Join-Path $oc 'commands\normal.md') 'no Ollama: normal command not installed'
+Assert-NoFile (Join-Path $oc 'commands\review.md.bak-20261202-093846') 'backup files excluded from commands'
+Assert-NoFile (Join-Path $oc 'plugins\mode-switch.js') 'no Ollama: mode-switch plugin not installed'
+Assert-File (Join-Path $oc 'output-styles\concise.md') 'output styles installed'
+$cfgText = Read-Utf8 (Join-Path $oc 'opencode.json')
+Assert-True (-not $cfgText.Contains('__PRESERVE__')) 'no preserve markers left in opencode.json'
+$cfg = $cfgText | ConvertFrom-Json
+Assert-True ($cfg.model -eq 'deepseek/deepseek-flash') 'model set'
+Assert-True ($cfg.small_model -eq 'deepseek/deepseek-flash') 'no Ollama: small_model falls back to main model'
+Assert-True (-not ($cfg.PSObject.Properties.Name -contains 'providers')) 'no Ollama: providers block removed'
+Assert-True ($cfg.agents.PSObject.Properties.Name -contains 'reviewer') 'agents present'
+Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'local') 'no Ollama: local agent removed'
+Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'free') 'no Ollama: free agent removed'
+Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'worker') 'no Ollama: worker agent removed'
+Assert-True ($cfg.permissions.Count -gt 20) 'permissions present'
+Assert-True ($cfg.instructions -contains '~/.config/opencode/output-style.md') 'instructions present'
+Assert-True ($cfg.provider.deepseek.options.apiKey -eq '') 'fresh config has empty deepseek key'
+Assert-True ($cfg.mcp.servers.'cua-driver'.type -eq 'local') 'cua-driver MCP registered'
+$expectedCua = Join-Path $fresh 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe'
+Assert-True ($cfg.mcp.servers.'cua-driver'.command[0] -eq $expectedCua) 'cua-driver MCP path points to target profile'
+Assert-True ($cfg.mcp.servers.'cua-driver'.command[1] -eq 'mcp') 'cua-driver MCP command uses mcp subcommand'
+Assert-True (-not ($cfg.mcp.servers.PSObject.Properties.Name -contains 'sgai')) 'fresh config does not contain sgai secret server'
+Assert-CuaInstalled $fresh 'fresh'
+Assert-True ((Get-ChildItem (Join-Path $oc 'skills') -Directory).Count -ge 500) 'skills catalog installed'
+Assert-File (Join-Path $oc 'skills-admin\hide.ps1') 'skills-admin installed'
+Assert-True ((Read-Utf8 (Join-Path $oc 'skills-admin\hide.ps1')).Contains($fresh)) 'skills-admin script path adapted'
+Assert-True (Test-Path -LiteralPath (Join-Path $fresh '.claude\skills\code-review\SKILL.md')) '.claude skills installed'
+Assert-True (Test-Path -LiteralPath (Join-Path $fresh '.claude\skills\room-cli\SKILL.md')) '.claude room-cli skill installed'
+Assert-True (Test-Path -LiteralPath (Join-Path $fresh '.claude\commands\review.md')) '.claude commands installed'
+Assert-True ((Get-ChildItem (Join-Path $fresh '.agents\skills') -Directory).Count -ge 30) '.agents skills installed'
+Assert-NoFile (Join-Path $oc 'ollama\README.md') 'no Ollama: ollama files not installed'
+Assert-NoFile (Join-Path $fresh 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Ollama (local LLM).vbs') 'no Ollama: ollama autostart not installed'
+Assert-NoFile (Join-Path $fresh '.local\share\opencode\opencode.db') 'skip API: credential db not touched/created'
+
+$och = Join-Path $fresh '.config\openchamber'
+Assert-File (Join-Path $och 'themes\claude-dark.json') 'claude-dark theme installed'
+Assert-File (Join-Path $och 'themes\claude-light.json') 'claude-light theme installed'
+$settings = (Read-Utf8 (Join-Path $och 'settings.json')) | ConvertFrom-Json
+Assert-True ($settings.lightThemeId -eq 'claude-light' -and $settings.darkThemeId -eq 'claude-dark') 'theme ids in settings.json'
+$prefs = (Read-Utf8 (Join-Path $och 'preferences.json')) | ConvertFrom-Json
+Assert-True ($prefs.fields.lightThemeId.value -eq 'claude-light' -and $prefs.fields.darkThemeId.value -eq 'claude-dark') 'theme ids in preferences.json'
+foreach ($ext in @('files-nav', 'deepseek-usage', 'openai-usage', 'xai-usage', 'openchamber-nvitop')) {
+    Assert-True (Test-Path -LiteralPath (Join-Path $och ("extensions\{0}" -f $ext))) ("extension $ext installed")
+}
+Assert-File (Join-Path $och 'extensions\files-nav\panel\main.js') 'files-nav built bundle installed'
+Assert-NoFile (Join-Path $och 'extensions\openai-usage\node_modules') 'node_modules excluded from extensions'
+$ext = (Read-Utf8 (Join-Path $och 'extensions.json')) | ConvertFrom-Json
+Assert-True ($ext.paths.Count -eq 5) 'five extension paths registered'
+foreach ($p in $ext.paths) { Assert-True ($p.StartsWith($och, [StringComparison]::OrdinalIgnoreCase)) ('extension path absolute under target: ' + $p) }
+
+# Russian localization 2.10.1+
+$kit = Join-Path $och 'ru-patch'
+foreach ($f in @('ru-RU.js', 'ru-flavor.js', 'reapply.js', 'autostart.js', 'watch-ru.js', 'install-ru.cmd', 'uninstall-ru.cmd', 'README.md')) {
+    Assert-File (Join-Path $kit $f) ("ru kit file installed: $f")
+}
+Assert-KatexPatched $freshAssets 'fresh katex'
+Assert-True ((Read-Utf8 (Join-Path $freshAssets $PenName)).Contains('import("./ru-flavor.js")')) 'fresh penDragRelay: ru-flavor loader connected'
+Assert-True ((Read-Utf8 (Join-Path $freshAssets $OwnerName)).Contains('ru:"ru-RU"')) 'fresh index: locale map ru-RU'
+$bdirRu = Join-Path $kit ("backup-auto\{0}" -f $KatexBase)
+Assert-File (Join-Path $bdirRu $KatexName) 'versioned katex backup created'
+Assert-File (Join-Path $bdirRu $PenName) 'versioned flavor loader backup created'
+Assert-File (Join-Path $bdirRu $OwnerName) 'versioned locale map backup created'
+Assert-True ((Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $KatexBackup -Algorithm SHA256).Hash) 'katex backup equals original'
+$watchCfg = (Read-Utf8 (Join-Path $kit 'watch-config.json')) | ConvertFrom-Json
+Assert-True ($watchCfg.appDir -eq $freshApp) 'watch-config appDir points to app base'
+$vbsPath = Join-Path $fresh 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\OpenChamber RU AutoPatch.vbs'
+Assert-File $vbsPath 'localization watcher autostart vbs installed'
+$vbsBytes = [System.IO.File]::ReadAllBytes($vbsPath)
+Assert-True ($vbsBytes.Length -gt 4 -and $vbsBytes[0] -eq 0xFF -and $vbsBytes[1] -eq 0xFE) 'autostart vbs is UTF-16LE with BOM'
+$vbsText = [System.Text.Encoding]::Unicode.GetString($vbsBytes, 2, $vbsBytes.Length - 2)
+Assert-True ($vbsText.Contains('WScript.Shell') -and $vbsText.Contains('node.exe') -and $vbsText.Contains((Join-Path $kit 'watch-ru.js'))) 'autostart vbs points to node + watch-ru.js'
+Assert-NoFile (Join-Path $kit 'watch-ru.pid') 'test profile does not spawn background watcher'
+
+# Watcher end-to-end.
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $nodeExe) { throw 'Node.js is required for watcher test' }
+$watchLog = Join-Path $kit 'auto-apply.log'
+$watchProc = Start-Process -FilePath $nodeExe -ArgumentList @((Join-Path $kit 'watch-ru.js')) -WorkingDirectory $kit -WindowStyle Hidden -PassThru
+Start-Sleep -Seconds 2
+Assert-File (Join-Path $kit 'watch-ru.pid') 'watcher created pid file'
+Assert-File $watchLog 'watcher created auto-apply.log'
+$watchLogText = Read-Utf8 $watchLog
+Assert-True ($watchLogText.Contains($freshAssets)) 'watcher log mentions assets path'
+$beforeLogLength = $watchLogText.Length
+Copy-Item -LiteralPath $KatexBackup -Destination (Join-Path $freshAssets $KatexName) -Force
+Copy-Item -LiteralPath $PenBackup -Destination (Join-Path $freshAssets $PenName) -Force
+Write-Utf8NoBom (Join-Path $freshAssets $OwnerName) $OwnerOriginal
+Start-Sleep -Seconds 3
+Assert-KatexPatched $freshAssets 'watcher reapplied katex'
+Assert-True ((Read-Utf8 (Join-Path $freshAssets $PenName)).Contains('import("./ru-flavor.js")')) 'watcher reapplied flavor loader'
+Assert-True ((Read-Utf8 (Join-Path $freshAssets $OwnerName)).Contains('ru:"ru-RU"')) 'watcher reapplied locale map'
+Assert-True ((Read-Utf8 $watchLog).Length -gt $beforeLogLength) 'watcher logged re-apply'
+$watcherPid = [int](Read-Utf8 (Join-Path $kit 'watch-ru.pid')).Trim()
+Stop-Process -Id $watcherPid -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $watchProc.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
+
+Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
+$setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
+Assert-True ($setupReadme.Contains('1.2.0')) 'installed README mentions version 1.2.0'
+
+# Idempotence on fresh profile (ru only).
+$katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
+$code = Invoke-Setup $fresh $freshApp $freshLog 'ru'
+Assert-True ($code -eq 0) 'second ru run exit code 0'
+$log2 = Read-Utf8 $freshLog
+Assert-True ($log2 -notmatch '\[!\]') 'second ru run has no warnings'
+Assert-True ($log2 -match '\[=\]') 'second ru run reports already patched points'
+Assert-True ((Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash -eq $katexBackupHash) 'versioned backup untouched on second run'
+Assert-NoFile (Join-Path $kit 'watch-ru.pid') 'stale pid file cleaned by second run'
+
+# ---------- Test 2: merge with existing config, Ollama installed ----------
+Write-Host 'Test 2: merge with existing setup + detected Ollama...'
+$exist = Join-Path $Base 'existing-profile'
+$existApp = Join-Path $Base 'existing-app'
+$existAssets = New-FakeApp $existApp
+$existOllama = New-FakeOllama $exist
+$eoc = Join-Path $exist '.config\opencode'
+$eoch = Join-Path $exist '.config\openchamber'
+New-Item -ItemType Directory -Force -Path (Join-Path $eoc 'commands'), (Join-Path $eoc 'skills\my-custom'), (Join-Path $eoch 'extensions\openai-usage'), (Join-Path $eoch 'extensions\other-ext') | Out-Null
+Write-Utf8NoBom (Join-Path $eoc 'opencode.json') @'
+{
+  "model": "old/model",
+  "customTop": "keep-me",
+  "provider": { "deepseek": { "options": { "apiKey": "sk-existing-1234567890" } }, "xai": { "options": { "apiKey": "xai-existing-1234567890" } } },
+  "mcp": { "servers": { "sgai": { "type": "remote", "headers": { "X-API-Key": "sgai-existing-key" } } } }
+}
+'@
+Write-Utf8NoBom (Join-Path $eoc 'AGENTS.md') 'old agents'
+Write-Utf8NoBom (Join-Path $eoc 'commands\old-command.md') 'old command'
+Write-Utf8NoBom (Join-Path $eoc 'skills\my-custom\SKILL.md') 'my custom skill'
+Write-Utf8NoBom (Join-Path $eoch 'extensions\openai-usage\config.json') '{"monthlyBudget": 42}'
+Write-Utf8NoBom (Join-Path $eoch 'extensions\other-ext\package.json') '{"name":"other"}'
+Write-Utf8NoBom (Join-Path $eoch 'extensions.json') @'
+{
+  "paths": ["C:\\Old\\extensions\\files-nav", "C:\\Users\\kot\\.config\\openchamber\\extensions\\other-ext"],
+  "sources": { "C:\\Old\\extensions\\files-nav": "git" },
+  "gitOrigins": { "C:\\Old\\extensions\\files-nav": { "url": "https://old", "gitIdentityId": "global" } },
+  "capabilityGrants": { "files-nav": ["files","filesystem"], "other-ext": ["service"] },
+  "capabilityScopes": { "files-nav": { "filesystem": ["~/**"] } },
+  "disabledGuests": { "files-nav": false },
+  "storageIds": { "files-nav": "existing-storage-id-1234", "other-ext": "other-storage-id" }
+}
+'@
+Write-Utf8NoBom (Join-Path $eoch 'settings.json') '{"lightThemeId":"old-light","darkThemeId":"old-dark","customSetting":"keep"}'
+Write-Utf8NoBom (Join-Path $eoch 'preferences.json') '{"version":1,"fields":{"lightThemeId":{"updatedAt":1,"value":"old-light"},"notifyOnSubtasks":{"updatedAt":1,"value":true}}}'
+$existLog = Join-Path $Base 'existing.log'
+$code = Invoke-Setup $exist $existApp $existLog
+Assert-True ($code -eq 0) "existing install exit code 0 (got $code)"
+$elog = Read-Utf8 $existLog
+Assert-True ($elog -notmatch '\[!\]') 'existing install has no warnings'
+
+$ecfgText = Read-Utf8 (Join-Path $eoc 'opencode.json')
+Assert-True (-not $ecfgText.Contains('__PRESERVE__')) 'no markers in merged config'
+$ecfg = $ecfgText | ConvertFrom-Json
+Assert-True ($ecfg.model -eq 'deepseek/deepseek-flash') 'merged model updated'
+Assert-True ($ecfg.customTop -eq 'keep-me') 'unknown existing top-level key preserved'
+Assert-True ($ecfg.provider.deepseek.options.apiKey -eq 'sk-existing-1234567890') 'existing deepseek key preserved'
+Assert-True ($ecfg.provider.xai.options.apiKey -eq 'xai-existing-1234567890') 'existing xai provider preserved'
+Assert-True ($ecfg.mcp.servers.sgai.headers.'X-API-Key' -eq 'sgai-existing-key') 'existing mcp sgai preserved'
+Assert-True ($ecfg.mcp.servers.'cua-driver'.command[0] -eq (Join-Path $exist 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe')) 'cua-driver MCP added next to existing mcp'
+Assert-True ($ecfg.agents.PSObject.Properties.Name -contains 'reviewer') 'agents merged'
+Assert-True ($ecfg.agents.PSObject.Properties.Name -contains 'local') 'Ollama detected: local agent kept'
+Assert-True ($ecfg.providers.ollama.settings.apiKey -eq 'ollama-local') 'Ollama detected: provider kept'
+Assert-True ($ecfg.small_model -eq 'ollama/qwen3-4b-local') 'Ollama detected: small_model local'
+Assert-File (Join-Path $eoc 'plugins\mode-switch.js') 'Ollama detected: mode-switch plugin installed'
+Assert-File (Join-Path $eoc 'commands\free.md') 'Ollama detected: free command installed'
+Assert-File (Join-Path $eoc 'ollama\README.md') 'Ollama detected: ollama files installed'
+$ollamaVbs = Join-Path $exist 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Ollama (local LLM).vbs'
+Assert-File $ollamaVbs 'Ollama detected: ollama autostart installed'
+Assert-True ((Read-Utf8 $ollamaVbs).Contains($exist)) 'ollama autostart path adapted to target profile'
+Assert-CuaInstalled $exist 'existing'
+Assert-True (Test-Path -LiteralPath (Join-Path $eoc 'commands\old-command.md')) 'old command not deleted'
+Assert-True (Test-Path -LiteralPath (Join-Path $eoc 'skills\my-custom\SKILL.md')) 'custom skill not deleted'
+$backups = Get-ChildItem -LiteralPath (Join-Path $eoch 'agent-installer-backup') -Directory
+Assert-True ($backups.Count -eq 1) 'one backup directory created'
+$bdir = $backups[0].FullName
+Assert-File (Join-Path $bdir 'opencode\opencode.json') 'opencode.json backed up'
+Assert-True ((Read-Utf8 (Join-Path $bdir 'opencode\AGENTS.md')) -eq 'old agents') 'old AGENTS.md backed up'
+Assert-File (Join-Path $bdir 'openchamber\settings.json') 'settings backed up'
+Assert-File (Join-Path $bdir 'openchamber\preferences.json') 'preferences backed up'
+Assert-File (Join-Path $bdir 'openchamber\extensions.json') 'extensions registry backed up'
+Assert-True ((Read-Utf8 (Join-Path $eoch 'extensions\openai-usage\config.json')).Contains('42')) 'existing extension config.json preserved'
+$eext = (Read-Utf8 (Join-Path $eoch 'extensions.json')) | ConvertFrom-Json
+$filesNavPaths = @($eext.paths | Where-Object { $_ -like '*files-nav' })
+Assert-True ($filesNavPaths.Count -eq 1) 'old files-nav path replaced, not duplicated'
+Assert-True ($eext.paths.Count -eq 6) 'other-ext path preserved + 5 new'
+Assert-True ($eext.storageIds.'files-nav' -eq 'existing-storage-id-1234') 'existing extension storage id preserved'
+Assert-True ($eext.capabilityGrants.'other-ext' -contains 'service') 'other extension grants preserved'
+$eset = (Read-Utf8 (Join-Path $eoch 'settings.json')) | ConvertFrom-Json
+Assert-True ($eset.customSetting -eq 'keep' -and $eset.lightThemeId -eq 'claude-light' -and $eset.darkThemeId -eq 'claude-dark') 'settings merged and theme updated'
+$eprefs = (Read-Utf8 (Join-Path $eoch 'preferences.json')) | ConvertFrom-Json
+Assert-True ($eprefs.fields.notifyOnSubtasks.value -eq $true -and $eprefs.fields.lightThemeId.value -eq 'claude-light') 'preferences merged and theme updated'
+Assert-KatexPatched $existAssets 'existing-profile katex'
+Assert-File (Join-Path $eoch 'ru-patch\watch-config.json') 'existing-profile watch config created'
+
+# Second full run: idempotent.
+Start-Sleep -Milliseconds 1200
+$code = Invoke-Setup $exist $existApp $existLog
+Assert-True ($code -eq 0) 'second full run exit code 0'
+$ecfg2 = (Read-Utf8 (Join-Path $eoc 'opencode.json')) | ConvertFrom-Json
+Assert-True ($ecfg2.provider.deepseek.options.apiKey -eq 'sk-existing-1234567890') 'key still preserved after second run'
+Assert-True ($ecfg2.mcp.servers.'cua-driver'.command[0] -eq (Join-Path $exist 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe')) 'cua MCP path still correct after second run'
+$eext2 = (Read-Utf8 (Join-Path $eoch 'extensions.json')) | ConvertFrom-Json
+Assert-True ($eext2.paths.Count -eq 6) 'extension paths not duplicated on second run'
+$backupsAfter = @(Get-ChildItem -LiteralPath (Join-Path $eoch 'agent-installer-backup') -Directory | Sort-Object Name)
+Assert-True ($backupsAfter.Count -eq 2) 'second run creates its own backup dir'
+$bdir2 = $backupsAfter[$backupsAfter.Count - 1].FullName
+$elog2 = Read-Utf8 $existLog
+Assert-True ($elog2 -notmatch '\[!\]') 'second existing run has no warnings'
+Assert-File (Join-Path $bdir2 'startup\OpenChamber RU AutoPatch.vbs') 'second run backed up previous ru autostart vbs'
+
+# ---------- Test 3: partial installs ----------
+Write-Host 'Test 3: partial installs...'
+$part = Join-Path $Base 'partial-profile'
+$partApp = Join-Path $Base 'partial-app'
+$null = New-FakeApp $partApp
+$partLog = Join-Path $Base 'partial.log'
+$code = Invoke-Setup $part $partApp $partLog 'config'
+Assert-True ($code -eq 0) 'partial config install exit code 0'
+Assert-File (Join-Path $part '.config\opencode\AGENTS.md') 'partial: AGENTS.md installed'
+Assert-File (Join-Path $part '.config\opencode\opencode.json') 'partial: opencode.json installed'
+$pcfg = (Read-Utf8 (Join-Path $part '.config\opencode\opencode.json')) | ConvertFrom-Json
+Assert-True ($pcfg.PSObject.Properties.Name -notcontains 'mcp') 'partial config only: no CUA MCP without cua component'
+Assert-NoFile (Join-Path $part '.config\openchamber\extensions') 'partial: extensions not installed'
+Assert-NoFile (Join-Path $part '.config\openchamber\themes') 'partial: themes not installed'
+Assert-NoFile (Join-Path $part '.config\openchamber\ru-patch') 'partial: ru not installed'
+Assert-NoFile (Join-Path $part '.config\opencode\ollama') 'partial: ollama not installed'
+Assert-NoFile (Join-Path $part '.claude') 'partial: claude not installed'
+
+$cuaOnly = Join-Path $Base 'cua-only-profile'
+$cuaLog = Join-Path $Base 'cua-only.log'
+$code = Invoke-Setup $cuaOnly $partApp $cuaLog 'cua'
+Assert-True ($code -eq 0) 'cua-only install exit code 0'
+Assert-CuaInstalled $cuaOnly 'cua-only'
+$ccfg = (Read-Utf8 (Join-Path $cuaOnly '.config\opencode\opencode.json')) | ConvertFrom-Json
+Assert-True ($ccfg.mcp.servers.'cua-driver'.command[0] -eq (Join-Path $cuaOnly 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe')) 'cua-only: opencode.json created with cua MCP'
+Assert-NoFile (Join-Path $cuaOnly '.config\opencode\AGENTS.md') 'cua-only: agent config not installed'
+
+# ---------- Test 4: provider API connection + cost optimization ----------
+Write-Host 'Test 4: provider API mock + optimization...'
+$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$port = $listener.LocalEndpoint.Port
+$listener.Stop()
+$mockScript = Join-Path $Base 'mock_api.py'
+Write-Utf8NoBom $mockScript @'
+import sys, json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port = int(sys.argv[1])
+keys = {"deepseek": "Bearer sk-test-deepseek", "xai": "Bearer xai-test-xai", "openai": "Bearer sk-test-openai"}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        parts = self.path.strip('/').split('/')
+        ok = len(parts) == 2 and parts[1] == 'models' and self.headers.get('Authorization') == keys.get(parts[0])
+        if ok:
+            body = b'{"object":"list","data":[]}'
+            self.send_response(200)
+        else:
+            body = b'{"error":{"message":"invalid api key"}}'
+            self.send_response(401)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+HTTPServer(('127.0.0.1', port), H).serve_forever()
+'@
+$mockProc = Start-Process -FilePath 'python' -ArgumentList @('-u', $mockScript, [string]$port) -PassThru -WindowStyle Hidden
+try {
+    $ready = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $client = New-Object System.Net.Sockets.TcpClient
+            $iar = $client.BeginConnect('127.0.0.1', $port, $null, $null)
+            if ($iar.AsyncWaitHandle.WaitOne(200)) { $client.EndConnect($iar); $ready = $true; $client.Close(); break }
+            $client.Close()
+        } catch { }
+        Start-Sleep -Milliseconds 150
+    }
+    Assert-True $ready 'mock provider API started'
+    $mockBase = "http://127.0.0.1:$port"
+
+    # 4a. All three providers + Ollama installed.
+    $pp = Join-Path $Base 'provider-profile'
+    $ppApp = Join-Path $Base 'provider-app'
+    $null = New-FakeApp $ppApp
+    $null = New-FakeOllama $pp
+    $ppDb = New-CredDb $pp
+    Invoke-Sql $ppDb "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES ('old-ds','deepseek','Old DeepSeek','{""type"":""key"",""key"":""old-ds-key""}',NULL,NULL,1,1,1);"
+    Invoke-Sql $ppDb "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES ('old-xai','xai','Old xAI','{""type"":""key"",""key"":""old-xai-key""}',NULL,NULL,1,1,1);"
+    $ppLog = Join-Path $Base 'provider-all.log'
+    $code = Invoke-Setup $pp $ppApp $ppLog 'config,ollama' @('/mock-api=' + $mockBase, '/deepseek=sk-test-deepseek', '/xai=xai-test-xai', '/openai=sk-test-openai')
+    Assert-True ($code -eq 0) "provider all exit code 0 (got $code)"
+    $ppLogText = Read-Utf8 $ppLog
+    Assert-True ($ppLogText -notmatch '\[!\]') 'provider all has no warnings'
+    Assert-True ($ppLogText.Contains('HTTP 200')) 'provider API validation logged HTTP 200'
+    $rows = @(Get-CredRows $ppDb)
+    Assert-True ($rows.Count -eq 5) 'provider all: 2 old rows kept + 3 new credentials'
+    foreach ($spec in @(@('deepseek', 'sk-test-deepseek'), @('xai', 'xai-test-xai'), @('openai', 'sk-test-openai'))) {
+        $id = $spec[0]; $key = $spec[1]
+        $active = @($rows | Where-Object { $_.integration_id -eq $id -and $_.active -eq 1 })
+        Assert-True ($active.Count -eq 1) ("provider " + $id + ": exactly one active credential")
+        Assert-True ($active[0].id.StartsWith('cred_') -and $active[0].id.Length -eq 31) ("provider " + $id + ": credential id format")
+        $val = $active[0].value | ConvertFrom-Json
+        Assert-True ($val.type -eq 'key' -and $val.key -eq $key) ("provider " + $id + ": stored key matches verified key")
+    }
+    $oldDs = @($rows | Where-Object { $_.id -eq 'old-ds' })[0]
+    $oldXai = @($rows | Where-Object { $_.id -eq 'old-xai' })[0]
+    Assert-True ($oldDs.active -eq 0 -and $oldXai.active -eq 0) 'old active credentials deactivated'
+
+    $cfg = (Read-Utf8 (Join-Path $pp '.config\opencode\opencode.json')) | ConvertFrom-Json
+    Assert-True ($cfg.provider.deepseek.options.apiKey -eq 'sk-test-deepseek') 'deepseek key saved in opencode.json'
+    Assert-True ($cfg.provider.xai.options.apiKey -eq 'xai-test-xai') 'xai key saved in opencode.json'
+    Assert-True ($cfg.provider.openai.options.apiKey -eq 'sk-test-openai') 'openai key saved in opencode.json'
+    Assert-True ($cfg.model -eq 'deepseek/deepseek-flash') 'optimized main model = deepseek-flash'
+    Assert-True ($cfg.small_model -eq 'ollama/qwen3-4b-local') 'optimized small model = local Ollama'
+    Assert-True ($cfg.agents.normal.model -eq 'deepseek/deepseek-flash') 'optimized normal agent = deepseek-flash'
+    Assert-True ($cfg.agents.reviewer.model -eq 'deepseek/deepseek-v4-pro') 'optimized reviewer = deepseek-v4-pro'
+    Assert-True ($cfg.agents.architect.model -eq 'deepseek/deepseek-v4-pro' -and $cfg.agents.security.model -eq 'deepseek/deepseek-v4-pro') 'optimized architect/security = deepseek-v4-pro'
+    foreach ($n in @('control', 'docs', 'tester', 'researcher')) { Assert-True ($cfg.agents.$n.model -eq 'deepseek/deepseek-flash') ("optimized agent " + $n + " = deepseek-flash") }
+    Assert-True ($cfg.agents.local.model -eq 'ollama/qwen3-4b-local' -and $cfg.agents.free.model -eq 'ollama/qwen3-4b-uncensored' -and $cfg.agents.worker.model -eq 'ollama/qwen3-4b-40k') 'optimized local agents preserved'
+    $pset = (Read-Utf8 (Join-Path $pp '.config\openchamber\settings.json')) | ConvertFrom-Json
+    Assert-True ($pset.defaultModel -eq 'deepseek/deepseek-flash' -and $pset.chatsDefaultModel -eq 'deepseek/deepseek-flash') 'OpenChamber settings default model optimized'
+    Assert-True ($pset.smallModelOverride -eq 'ollama/qwen3-4b-local' -and $pset.smallModelUseDefault -eq $false) 'OpenChamber settings small model optimized'
+    Assert-True ($pset.fallbackModel -eq 'xai/grok-4.3') 'OpenChamber settings fallback = xAI Grok'
+    $pprefs = (Read-Utf8 (Join-Path $pp '.config\openchamber\preferences.json')) | ConvertFrom-Json
+    Assert-True ($pprefs.fields.defaultModel.value -eq 'deepseek/deepseek-flash' -and $pprefs.fields.fallbackModel.value -eq 'xai/grok-4.3' -and $pprefs.fields.smallModelOverride.value -eq 'ollama/qwen3-4b-local') 'preferences models optimized'
+
+    # 4b. OpenAI only, no Ollama.
+    $po = Join-Path $Base 'provider-openai'
+    $poApp = Join-Path $Base 'provider-openai-app'
+    $null = New-FakeApp $poApp
+    $poDb = New-CredDb $po
+    $poLog = Join-Path $Base 'provider-openai.log'
+    $code = Invoke-Setup $po $poApp $poLog 'config' @('/mock-api=' + $mockBase, '/openai=sk-test-openai')
+    Assert-True ($code -eq 0) "provider openai exit code 0 (got $code)"
+    $poRows = @(Get-CredRows $poDb)
+    Assert-True ($poRows.Count -eq 1 -and $poRows[0].integration_id -eq 'openai' -and $poRows[0].active -eq 1) 'openai-only: one active openai credential'
+    $ocfg = (Read-Utf8 (Join-Path $po '.config\opencode\opencode.json')) | ConvertFrom-Json
+    Assert-True ($ocfg.model -eq 'openai/gpt-6-luna-flex') 'openai-only: cheapest OpenAI main model selected'
+    Assert-True ($ocfg.small_model -eq 'openai/gpt-6-luna-flex') 'openai-only: small model = cheapest OpenAI'
+    Assert-True ($ocfg.agents.reviewer.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.architect.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.security.model -eq 'openai/gpt-6-luna-flex') 'openai-only: review/architect/security on cheapest OpenAI model'
+    Assert-True ($ocfg.agents.normal.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.control.model -eq 'openai/gpt-6-luna-flex') 'openai-only: normal/control on cheapest OpenAI model'
+    Assert-True (-not ($ocfg.PSObject.Properties.Name -contains 'providers')) 'openai-only: no Ollama provider config'
+    Assert-True ($ocfg.agents.PSObject.Properties.Name -notcontains 'local' -and $ocfg.agents.PSObject.Properties.Name -notcontains 'free' -and $ocfg.agents.PSObject.Properties.Name -notcontains 'worker') 'openai-only: local agents removed'
+    Assert-NoFile (Join-Path $po '.config\opencode\plugins\mode-switch.js') 'openai-only: mode-switch plugin not installed'
+    $oset = (Read-Utf8 (Join-Path $po '.config\openchamber\settings.json')) | ConvertFrom-Json
+    Assert-True ($oset.defaultModel -eq 'openai/gpt-6-luna-flex' -and $oset.smallModelOverride -eq 'openai/gpt-6-luna-flex') 'openai-only: OpenChamber settings optimized'
+    Assert-True (-not ($oset.PSObject.Properties.Name -contains 'fallbackModel')) 'openai-only: no fallback when single provider'
+    $oprefs = (Read-Utf8 (Join-Path $po '.config\openchamber\preferences.json')) | ConvertFrom-Json
+    Assert-True ($oprefs.fields.defaultModel.value -eq 'openai/gpt-6-luna-flex' -and -not ($oprefs.fields.PSObject.Properties.Name -contains 'fallbackModel')) 'openai-only: preferences optimized'
+
+    # 4c. Invalid key: API returns 401, installer fails and stores nothing.
+    $pb = Join-Path $Base 'provider-bad'
+    $pbApp = Join-Path $Base 'provider-bad-app'
+    $null = New-FakeApp $pbApp
+    $pbDb = New-CredDb $pb
+    $pbLog = Join-Path $Base 'provider-bad.log'
+    $code = Invoke-Setup $pb $pbApp $pbLog 'config' @('/mock-api=' + $mockBase, '/deepseek=bad-key')
+    Assert-True ($code -eq 1) "invalid key exit code 1 (got $code)"
+    $pbLogText = Read-Utf8 $pbLog
+    Assert-True ($pbLogText.Contains('HTTP 401')) 'invalid key logs HTTP 401'
+    $pbRows = @(Get-CredRows $pbDb)
+    Assert-True ($pbRows.Count -eq 0) 'invalid key: no credential stored'
+    $bcfg = (Read-Utf8 (Join-Path $pb '.config\opencode\opencode.json')) | ConvertFrom-Json
+    Assert-True ($bcfg.provider.deepseek.options.apiKey -eq '') 'invalid key: opencode.json key stays empty'
+}
+finally {
+    if ($mockProc -and -not $mockProc.HasExited) { Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue }
+}
+
+Write-Host ("ALL TESTS PASSED: {0} assertions" -f $script:pass)

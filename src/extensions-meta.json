@@ -1,0 +1,70 @@
+{
+  "order": [
+    "files-nav",
+    "deepseek-usage",
+    "openai-usage",
+    "xai-usage",
+    "openchamber-nvitop"
+  ],
+  "entries": {
+    "files-nav": {
+      "source": "git",
+      "url": "https://github.com/PylotLight/openchamber-files-ext.git",
+      "grants": ["files", "filesystem"],
+      "scope": { "filesystem": ["~/**"] },
+      "disabledGuest": false,
+      "storageId": "0d1d64de-d815-409f-aac9-1f07512a4e21"
+    },
+    "deepseek-usage": {
+      "source": "git",
+      "url": "https://github.com/shusongLu/openchamber-deepseek-usage",
+      "grants": ["sessions", "service"],
+      "scope": {
+        "service": {
+          "exec": [],
+          "sockets": [],
+          "quota": { "providers": ["deepseek"] }
+        }
+      },
+      "disabledGuest": true,
+      "storageId": "ef75caff-2184-4426-98c0-fe83e877d50f"
+    },
+    "openai-usage": {
+      "grants": ["service"],
+      "scope": {
+        "service": {
+          "exec": [],
+          "sockets": [],
+          "quota": { "providers": ["openai"] }
+        }
+      },
+      "disabledGuest": false,
+      "storageId": "ef9f1155-94b8-4c46-ba6f-abbe01d98ce2"
+    },
+    "xai-usage": {
+      "grants": ["service"],
+      "scope": {
+        "service": {
+          "exec": [],
+          "sockets": [],
+          "quota": { "providers": ["xai"] }
+        }
+      },
+      "disabledGuest": false,
+      "storageId": "f1ddb1c8-e626-4636-80df-23f964630960"
+    },
+    "openchamber-nvitop": {
+      "source": "git",
+      "url": "https://github.com/0110tpwls/openchamber-nvitop-monitor",
+      "grants": ["service"],
+      "scope": {
+        "service": {
+          "exec": ["python3"],
+          "sockets": []
+        }
+      },
+      "disabledGuest": true,
+      "storageId": "1e1e19f2-8068-4e0a-a2dc-c76e8b2b8f8e"
+    }
+  }
+}

@@ -1,0 +1,59 @@
+# Доработки агента OpenChamber
+
+Установлено установщиком **OpenChamber Agent Setup 1.2.0**.
+
+## Что установлено
+
+| Компонент | Где лежит | Что внутри |
+| --- | --- | --- |
+| Конфигурация агента | `%USERPROFILE%\.config\opencode` | `AGENTS.md` (русские правила, Claude-режим, бюджет токенов, модели, навыки), `opencode.json` (провайдеры, агенты, права), команды, стили ответа, скрипты |
+| Навыки | `%USERPROFILE%\.config\opencode\skills`, `%USERPROFILE%\.claude\skills`, `%USERPROFILE%\.agents\skills` | каталог навыков с оптимизацией видимости (`skills-admin`: 411 скрыто, 102 видимы), 7 навыков Claude-режима, навыки `.agents` |
+| Темы | `%USERPROFILE%\.config\openchamber\themes` | Claude Dark и Claude Light, выбраны в настройках OpenChamber |
+| Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage`, `xai-usage` (расход провайдеров), `openchamber-nvitop` (монитор GPU) |
+| CUA Driver | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`, `%USERPROFILE%\.cua-driver\skills\cua-driver` | `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe`, навык CUA; MCP-сервер `cua-driver` прописан в `opencode.json` с путём под текущий профиль |
+| Русская локализация | `%USERPROFILE%\.config\openchamber\ru-patch` | `ru-RU.js`, `ru-flavor.js`, `reapply.js`, `watch-ru.js`, `autostart.js`, команды установки/удаления; патч OpenChamber 2.10.1+ (словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`) и сторож автообновления в автозагрузке |
+| Локальные модели Ollama | `%USERPROFILE%\.config\opencode\ollama` | устанавливаются **только если Ollama обнаружена** на целевом профиле/ПК: `Modelfile.*`, лаунчеры, README, автозагрузка. Если Ollama не найдена, настройки локального ИИ (`providers.ollama`, агенты `local`/`free`/`worker`, `mode-switch`, команды `free`/`normal`) пропускаются |
+
+## Подключение провайдеров по API
+
+На шаге «Подключение провайдеров по API» можно ввести ключи DeepSeek, xAI и OpenAI. Каждый ключ сразу проверяется запросом к API провайдера; после подтверждения ключ сохраняется в хранилище OpenCode (`%USERPROFILE%\.local\share\opencode\opencode.db`, таблица `credential`) и в `opencode.json`, после чего применяется оптимизация расхода:
+
+- DeepSeek — основная работа `deepseek/deepseek-flash`, ревью/архитектура/безопасность `deepseek/deepseek-v4-pro`;
+- xAI — резерв `xai/grok-4.3`;
+- если подключён только OpenAI — самые дешёвые модели `openai/gpt-6-luna-flex`;
+- мелкие задачи — локальная `ollama/qwen3-4b-local`, если Ollama установлена, иначе самый дешёвый из подключённых провайдеров;
+- выбранные модели прописываются в `opencode.json`, `settings.json` и `preferences.json` OpenChamber.
+
+Кнопка **«Настроить позже»** пропускает шаг: установщик не запрашивает и не сохраняет ключи, существующие подключения не меняются.
+
+## Что установщик не включает
+
+- API-ключи не встраиваются в exe: они вводятся на шаге подключения и сохраняются только локально на целевом ПК.
+- Историю чатов, память, кэши и персональные настройки Windows.
+- Веса локальных моделей Ollama (гигабайты GGUF). Файлы `Modelfile` и лаунчеры устанавливаются при наличии Ollama, модели нужно скачать отдельно.
+
+## После установки
+
+1. Полностью закройте и снова откройте OpenChamber (если она была запущена).
+2. Если ключи API не вводились, нажмите «Настроить позже» при установке или добавьте ключи в OpenChamber позже; для подключения через установщик просто запустите его повторно.
+3. В настройках OpenChamber выберите **Внешний вид → Локализация → Язык → Русский**, если интерфейс остался английским.
+4. Расширения появятся в списке расширений OpenChamber. `openchamber-nvitop` требует Python с `nvidia-ml-py` (`pip install nvidia-ml-py`).
+5. CUA Driver подключён как MCP-сервер `cua-driver` в `opencode.json` (`command`: `...\Cua\cua-driver\bin\cua-driver.exe mcp`).
+6. Для локальных моделей Ollama (если она обнаружена): скачайте базовые модели (`ollama pull ...`) и создайте свои из `Modelfile.*` командой `ollama create <имя> -f <Modelfile>`.
+
+## Резервные копии
+
+Перед изменением существующих файлов установщик сохраняет их в
+`%USERPROFILE%\.config\openchamber\agent-installer-backup\<дата-время>\`.
+Резервные копии пропатченных файлов OpenChamber лежат в
+`%USERPROFILE%\.config\openchamber\ru-patch\backup-auto\<версия-бандла>\`.
+Сторож автообновления локализации ставится в автозагрузку как
+`OpenChamber RU AutoPatch.vbs` → `watch-ru.js` (нужен Node.js 18+); он сам
+переприменяет перевод после обновлений OpenChamber, журнал — `auto-apply.log`.
+
+## Повторная установка и обновления OpenChamber
+
+Установщик можно запускать повторно: конфигурация объединяется с текущей,
+ключи API сохраняются, патч локализации идемпотентен. Принудительно переприменить
+перевод можно командой `node "%USERPROFILE%\.config\openchamber\ru-patch\reapply.js"`
+или повторным запуском установщика с компонентом «Русская локализация».
