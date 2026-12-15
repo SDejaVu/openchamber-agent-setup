@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.1. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.2. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.1.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.2.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -176,6 +176,12 @@ Assert-True ($cfg.model -eq 'deepseek/deepseek-flash') 'model set'
 Assert-True ($cfg.small_model -eq 'deepseek/deepseek-flash') 'no Ollama: small_model falls back to main model'
 Assert-True (-not ($cfg.PSObject.Properties.Name -contains 'providers')) 'no Ollama: providers block removed'
 Assert-True ($cfg.agents.PSObject.Properties.Name -contains 'reviewer') 'agents present'
+Assert-True ($cfg.agents.build.model -eq 'deepseek/deepseek-flash#high') '1214 routing: build = high'
+Assert-True ($cfg.agents.plan.model -eq 'deepseek/deepseek-flash#high' -and $cfg.agents.general.model -eq 'deepseek/deepseek-flash#high') '1214 routing: plan/general = high'
+Assert-True ($cfg.agents.reviewer.model -eq 'deepseek/deepseek-flash#high') '1214 routing: reviewer = high (not Pro)'
+Assert-True ($cfg.agents.architect.model -eq 'deepseek/deepseek-flash#max' -and $cfg.agents.security.model -eq 'deepseek/deepseek-flash#max') '1214 routing: architect/security = max'
+Assert-True ($cfg.agents.chat.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.control.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.tester.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.researcher.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.explore.model -eq 'deepseek/deepseek-flash#low') '1214 routing: chat/control/tester/researcher/explore = low'
+Assert-True ($cfg.agents.docs.model -eq 'deepseek/deepseek-flash#none' -and $cfg.agents.compaction.model -eq 'deepseek/deepseek-flash#none' -and $cfg.agents.summary.model -eq 'deepseek/deepseek-flash#none') '1214 routing: docs/compaction/summary = none'
 Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'local') 'no Ollama: local agent removed'
 Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'free') 'no Ollama: free agent removed'
 Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'worker') 'no Ollama: worker agent removed'
@@ -268,7 +274,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.1')) 'installed README mentions version 1.2.1'
+Assert-True ($setupReadme.Contains('1.2.2')) 'installed README mentions version 1.2.2'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -487,10 +493,13 @@ try {
     Assert-True ($cfg.provider.openai.options.apiKey -eq 'sk-test-openai') 'openai key saved in opencode.json'
     Assert-True ($cfg.model -eq 'deepseek/deepseek-flash') 'optimized main model = deepseek-flash'
     Assert-True ($cfg.small_model -eq 'ollama/qwen3-4b-local') 'optimized small model = local Ollama'
-    Assert-True ($cfg.agents.normal.model -eq 'deepseek/deepseek-flash') 'optimized normal agent = deepseek-flash'
-    Assert-True ($cfg.agents.reviewer.model -eq 'deepseek/deepseek-v4-pro') 'optimized reviewer = deepseek-v4-pro'
-    Assert-True ($cfg.agents.architect.model -eq 'deepseek/deepseek-v4-pro' -and $cfg.agents.security.model -eq 'deepseek/deepseek-v4-pro') 'optimized architect/security = deepseek-v4-pro'
-    foreach ($n in @('control', 'docs', 'tester', 'researcher')) { Assert-True ($cfg.agents.$n.model -eq 'deepseek/deepseek-flash') ("optimized agent " + $n + " = deepseek-flash") }
+    Assert-True ($cfg.agents.normal.model -eq 'deepseek/deepseek-flash#high') 'optimized normal agent = 1214 high'
+    Assert-True ($cfg.agents.reviewer.model -eq 'deepseek/deepseek-flash#high') 'optimized reviewer = 1214 high'
+    Assert-True ($cfg.agents.architect.model -eq 'deepseek/deepseek-flash#max' -and $cfg.agents.security.model -eq 'deepseek/deepseek-flash#max') 'optimized architect/security = 1214 max'
+    Assert-True ($cfg.agents.build.model -eq 'deepseek/deepseek-flash#high' -and $cfg.agents.plan.model -eq 'deepseek/deepseek-flash#high' -and $cfg.agents.general.model -eq 'deepseek/deepseek-flash#high') 'optimized build/plan/general = 1214 high'
+    Assert-True ($cfg.agents.chat.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.explore.model -eq 'deepseek/deepseek-flash#low') 'optimized chat/explore = 1214 low'
+    foreach ($n in @('control', 'tester', 'researcher')) { Assert-True ($cfg.agents.$n.model -eq 'deepseek/deepseek-flash#low') ("optimized agent " + $n + " = 1214 low") }
+    foreach ($n in @('docs', 'compaction', 'summary')) { Assert-True ($cfg.agents.$n.model -eq 'deepseek/deepseek-flash#none') ("optimized agent " + $n + " = 1214 none") }
     Assert-True ($cfg.agents.local.model -eq 'ollama/qwen3-4b-local' -and $cfg.agents.free.model -eq 'ollama/qwen3-4b-uncensored' -and $cfg.agents.worker.model -eq 'ollama/qwen3-4b-40k') 'optimized local agents preserved'
     $pset = (Read-Utf8 (Join-Path $pp '.config\openchamber\settings.json')) | ConvertFrom-Json
     Assert-True ($pset.defaultModel -eq 'deepseek/deepseek-flash' -and $pset.chatsDefaultModel -eq 'deepseek/deepseek-flash') 'OpenChamber settings default model optimized'
@@ -498,6 +507,8 @@ try {
     Assert-True ($pset.fallbackModel -eq 'xai/grok-4.3') 'OpenChamber settings fallback = xAI Grok'
     $pprefs = (Read-Utf8 (Join-Path $pp '.config\openchamber\preferences.json')) | ConvertFrom-Json
     Assert-True ($pprefs.fields.defaultModel.value -eq 'deepseek/deepseek-flash' -and $pprefs.fields.fallbackModel.value -eq 'xai/grok-4.3' -and $pprefs.fields.smallModelOverride.value -eq 'ollama/qwen3-4b-local') 'preferences models optimized'
+    Assert-True ($pprefs.fields.lastUsedEfforts.value.'deepseek/deepseek-flash' -eq 'high') 'preferences deepseek-flash effort high'
+    Assert-True (($pprefs.fields.recentEfforts.value.'deepseek/deepseek-flash' -join ',') -eq 'high,low,max,none') 'preferences deepseek-flash recent efforts include all variants'
 
     # 4b. OpenAI only, no Ollama.
     $po = Join-Path $Base 'provider-openai'

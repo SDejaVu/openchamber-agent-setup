@@ -1598,12 +1598,29 @@ namespace OpenChamberAgentSetup
         private static void SetAgentModel(Dictionary<string, object> agents, string name, string model)
         {
             object obj;
-            if (!agents.TryGetValue(name, out obj)) return;
-            Dictionary<string, object> agent = obj as Dictionary<string, object>;
-            if (agent != null) agent["model"] = model;
+            Dictionary<string, object> agent = null;
+            if (agents.TryGetValue(name, out obj)) agent = obj as Dictionary<string, object>;
+            if (agent == null)
+            {
+                agent = new Dictionary<string, object>();
+                agents[name] = agent;
+            }
+            agent["model"] = model;
         }
 
-        private void UpdateModelPreferences(string mainModel, string smallModel, string fallbackModel)
+        private static Dictionary<string, object> GetPreferenceValueDict(Dictionary<string, object> fields, string key)
+        {
+            object fieldObj;
+            if (!fields.TryGetValue(key, out fieldObj)) return new Dictionary<string, object>();
+            Dictionary<string, object> field = fieldObj as Dictionary<string, object>;
+            if (field == null) return new Dictionary<string, object>();
+            object valueObj;
+            if (!field.TryGetValue("value", out valueObj)) return new Dictionary<string, object>();
+            Dictionary<string, object> value = valueObj as Dictionary<string, object>;
+            return value ?? new Dictionary<string, object>();
+        }
+
+        private void UpdateModelPreferences(string mainModel, string smallModel, string fallbackModel, bool hasDeepSeek)
         {
             Directory.CreateDirectory(openchamberDir);
             long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
@@ -1636,6 +1653,15 @@ namespace OpenChamberAgentSetup
             if (!string.IsNullOrEmpty(fallbackModel)) fields["fallbackModel"] = MakePreferenceValue(fallbackModel, nowMs);
             else if (fields.ContainsKey("fallbackModel")) fields.Remove("fallbackModel");
             if (fields.ContainsKey("walkthroughModelOverride")) fields["walkthroughModelOverride"] = MakePreferenceValue(mainModel, nowMs);
+            if (hasDeepSeek)
+            {
+                Dictionary<string, object> lastEfforts = GetPreferenceValueDict(fields, "lastUsedEfforts");
+                lastEfforts["deepseek/deepseek-flash"] = "high";
+                fields["lastUsedEfforts"] = MakePreferenceValue(lastEfforts, nowMs);
+                Dictionary<string, object> recentEfforts = GetPreferenceValueDict(fields, "recentEfforts");
+                recentEfforts["deepseek/deepseek-flash"] = new object[] { "high", "low", "max", "none" };
+                fields["recentEfforts"] = MakePreferenceValue(recentEfforts, nowMs);
+            }
             Json.SaveObject(prefsPath, prefs);
         }
 
@@ -1653,39 +1679,58 @@ namespace OpenChamberAgentSetup
                 Log("[=] Нет подтверждённых платных провайдеров — оптимизация моделей пропущена.");
                 return;
             }
-            string mainModel, cheapModel, reviewModel, fallbackModel = null;
+            string mainModel, fallbackModel = null;
             if (hasDeepSeek)
             {
                 mainModel = "deepseek/deepseek-flash";
-                cheapModel = "deepseek/deepseek-flash";
-                reviewModel = "deepseek/deepseek-v4-pro";
                 if (hasXai) fallbackModel = "xai/grok-4.3";
                 else if (hasOpenai) fallbackModel = "openai/gpt-6-luna-flex";
             }
             else if (hasOpenai)
             {
                 mainModel = "openai/gpt-6-luna-flex";
-                cheapModel = mainModel;
-                reviewModel = mainModel;
                 if (hasXai) fallbackModel = "xai/grok-4.3";
             }
             else
             {
                 mainModel = "xai/grok-4.20-0309-non-reasoning";
-                cheapModel = mainModel;
-                reviewModel = mainModel;
                 fallbackModel = null;
             }
-            string smallModel = hasOllama ? "ollama/qwen3-4b-local" : (hasOpenai ? "openai/gpt-6-luna-flex" : cheapModel);
+            string smallModel = hasOllama ? "ollama/qwen3-4b-local" : (hasOpenai ? "openai/gpt-6-luna-flex" : mainModel);
 
             if (existed) BackupFile(configPath, "opencode/opencode.json");
             Directory.CreateDirectory(opencodeDir);
             cfg["model"] = mainModel;
             cfg["small_model"] = smallModel;
             Dictionary<string, object> agents = GetOrCreateDict(cfg, "agents");
-            foreach (string name in new string[] { "control", "docs", "tester", "researcher" }) SetAgentModel(agents, name, cheapModel);
-            foreach (string name in new string[] { "reviewer", "architect", "security" }) SetAgentModel(agents, name, reviewModel);
-            SetAgentModel(agents, "normal", mainModel);
+            string[] paidAgents = new string[] { "build", "plan", "general", "explore", "compaction", "summary", "normal", "chat", "control", "docs", "tester", "researcher", "reviewer", "architect", "security" };
+            if (hasDeepSeek)
+            {
+                // DeepSeek V4.1 Flash 1214: размышления включаются вариантом в ссылке модели.
+                Dictionary<string, string> routes = new Dictionary<string, string>
+                {
+                    { "build", "deepseek/deepseek-flash#high" },
+                    { "plan", "deepseek/deepseek-flash#high" },
+                    { "general", "deepseek/deepseek-flash#high" },
+                    { "normal", "deepseek/deepseek-flash#high" },
+                    { "chat", "deepseek/deepseek-flash#low" },
+                    { "control", "deepseek/deepseek-flash#low" },
+                    { "tester", "deepseek/deepseek-flash#low" },
+                    { "researcher", "deepseek/deepseek-flash#low" },
+                    { "explore", "deepseek/deepseek-flash#low" },
+                    { "docs", "deepseek/deepseek-flash#none" },
+                    { "compaction", "deepseek/deepseek-flash#none" },
+                    { "summary", "deepseek/deepseek-flash#none" },
+                    { "reviewer", "deepseek/deepseek-flash#high" },
+                    { "architect", "deepseek/deepseek-flash#max" },
+                    { "security", "deepseek/deepseek-flash#max" }
+                };
+                foreach (KeyValuePair<string, string> route in routes) SetAgentModel(agents, route.Key, route.Value);
+            }
+            else
+            {
+                foreach (string name in paidAgents) SetAgentModel(agents, name, mainModel);
+            }
             if (hasOllama)
             {
                 SetAgentModel(agents, "worker", "ollama/qwen3-4b-40k");
@@ -1708,8 +1753,9 @@ namespace OpenChamberAgentSetup
                 }
             }
             Json.SaveObject(configPath, cfg);
-            UpdateModelPreferences(mainModel, smallModel, fallbackModel);
-            Log("[OK] Оптимизация расхода: основная модель " + mainModel + "; мелкие задачи " + smallModel
+            UpdateModelPreferences(mainModel, smallModel, fallbackModel, hasDeepSeek);
+            Log("[OK] Оптимизация расхода: основная модель " + (hasDeepSeek ? "deepseek/deepseek-flash (high)" : mainModel) + "; мелкие задачи " + smallModel
+                + (hasDeepSeek ? "; ревью high, архитектура/безопасность max, простые агенты low/none" : "")
                 + (fallbackModel != null ? "; резерв " + fallbackModel : "; резерв не задан")
                 + (hasOllama ? "; локальный ИИ Ollama используется" : "; локальный ИИ не установлен"));
         }
@@ -1837,7 +1883,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.1";
+            badge.Text = "v1.2.2";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

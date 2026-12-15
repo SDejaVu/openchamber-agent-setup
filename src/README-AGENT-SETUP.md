@@ -1,6 +1,6 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.1**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.2**.
 
 ## Что установлено
 
@@ -18,11 +18,12 @@
 
 На шаге «Подключение провайдеров по API» можно ввести ключи DeepSeek, xAI и OpenAI. Каждый ключ сразу проверяется запросом к API провайдера; после подтверждения ключ сохраняется в хранилище OpenCode (`%USERPROFILE%\.local\share\opencode\opencode.db`, таблица `credential`) и в `opencode.json`, после чего применяется оптимизация расхода:
 
-- DeepSeek — основная работа `deepseek/deepseek-flash`, ревью/архитектура/безопасность `deepseek/deepseek-v4-pro`;
+- DeepSeek V4.1 Flash 1214 — основная модель с вариантами размышления: `build`, `plan`, `general`, `normal`, `reviewer` — `deepseek/deepseek-flash#high`; `architect`, `security` — `#max`; `chat`, `control`, `tester`, `researcher`, `explore` — `#low`; `docs`, `compaction`, `summary` — `#none`. `deepseek/deepseek-v4-pro` по умолчанию не используется (дороже и без входа изображений);
 - xAI — резерв `xai/grok-4.3`;
 - если подключён только OpenAI — самые дешёвые модели `openai/gpt-6-luna-flex`;
 - мелкие задачи — локальная `ollama/qwen3-4b-local`, если Ollama установлена, иначе самый дешёвый из подключённых провайдеров;
-- выбранные модели прописываются в `opencode.json`, `settings.json` и `preferences.json` OpenChamber.
+- выбранные модели и варианты прописываются в `opencode.json`, `settings.json` и `preferences.json` OpenChamber (включая `lastUsedEfforts` = `high` для `deepseek/deepseek-flash`);
+- изображения и скриншоты обрабатывает 1214 (только у неё есть вход `image`); кэш чтения $0.003 / 1M позволяет держать длинный стабильный контекст без лишних сбросов.
 
 Кнопка **«Настроить позже»** пропускает шаг: установщик не запрашивает и не сохраняет ключи, существующие подключения не меняются.
 
