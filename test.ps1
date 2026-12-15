@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.0. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.1. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.0.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.1.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -213,6 +213,10 @@ Assert-File (Join-Path $och 'extensions\files-nav\panel\main.js') 'files-nav bui
 Assert-NoFile (Join-Path $och 'extensions\openai-usage\node_modules') 'node_modules excluded from extensions'
 $ext = (Read-Utf8 (Join-Path $och 'extensions.json')) | ConvertFrom-Json
 Assert-True ($ext.paths.Count -eq 5) 'five extension paths registered'
+$openaiPkg = (Read-Utf8 (Join-Path $och 'extensions\openai-usage\package.json')) | ConvertFrom-Json
+Assert-True ($openaiPkg.version -eq '0.1.1') 'openai-usage extension version 0.1.1 packaged'
+Assert-True ($null -eq $openaiPkg.openchamber.contributes.statusSection) 'openai-usage has no duplicate statusSection'
+Assert-True ($null -ne $openaiPkg.openchamber.contributes.quota) 'openai-usage still provides native quota card'
 foreach ($p in $ext.paths) { Assert-True ($p.StartsWith($och, [StringComparison]::OrdinalIgnoreCase)) ('extension path absolute under target: ' + $p) }
 
 # Russian localization 2.10.1+
@@ -264,7 +268,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.0')) 'installed README mentions version 1.2.0'
+Assert-True ($setupReadme.Contains('1.2.1')) 'installed README mentions version 1.2.1'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash

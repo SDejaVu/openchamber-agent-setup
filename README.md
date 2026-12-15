@@ -1,10 +1,10 @@
 # OpenChamber Agent Setup
 
-Установщик `OpenChamber-Agent-Setup-1.2.0.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
+Установщик `OpenChamber-Agent-Setup-1.2.1.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
 
 ## Установка
 
-Скачайте `OpenChamber-Agent-Setup-1.2.0.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
+Скачайте `OpenChamber-Agent-Setup-1.2.1.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
 
 ## Что внутри установщика
 
@@ -19,6 +19,10 @@
 
 API-ключи не встраиваются в exe и не попадают в журнал. История чатов, память и веса моделей в установщик не входят. Существующие `opencode.json`, `extensions.json`, `settings.json`, `preferences.json` и `config.json` расширений объединяются с текущими; перед изменением создаются резервные копии в `%USERPROFILE%\.config\openchamber\agent-installer-backup\<дата-время>\`.
 
+## Изменения 1.2.1
+
+- Исправлен задвоенный расход OpenAI: у расширения `openai-usage` убран `statusSection` из `package.json`. В карточке «Сессия» остаётся одна нативная карточка квоты «OpenAI · расход» (баланс, сегодня / 7 / 30 дней) и панель расширения; второй свёрнутый блок «OpenAI · расход» больше не рисуется.
+
 ## Сборка
 
 Требуется Windows PowerShell 5.1, встроенный .NET Framework 4.8 (`csc.exe`) и локально установленный `sqlite3.exe` (для упаковки в установщик), без интернета:
@@ -29,7 +33,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 Пакет собирается из живых настроек текущего пользователя (`%USERPROFILE%\.config\opencode`, `%USERPROFILE%\.config\openchamber`, `%USERPROFILE%\.claude`, `%USERPROFILE%\.agents`, `%USERPROFILE%\.cua-driver`) и соседнего репозитория `openchamber-ru` (путь можно переопределить переменной `OPENCHAMBER_RU_DIR`). Также нужны установленный CUA Driver, `sqlite3.exe` в `PATH` и установленная OpenChamber для эталонных файлов русификации. При сборке выполняется проверка, что значения API-ключей не попали в пакет.
 
-Результат: `dist\OpenChamber-Agent-Setup-1.2.0.exe` и `dist\SHA256SUMS.txt`.
+Результат: `dist\OpenChamber-Agent-Setup-1.2.1.exe` и `dist\SHA256SUMS.txt`.
 
 ## Проверка
 
