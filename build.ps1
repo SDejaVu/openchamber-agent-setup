@@ -12,7 +12,7 @@ $ClaudeDir = Join-Path $HomeDir '.claude'
 $AgentsDir = Join-Path $HomeDir '.agents'
 $RuProject = if ($env:OPENCHAMBER_RU_DIR) { $env:OPENCHAMBER_RU_DIR } else { Join-Path (Split-Path $Project -Parent) 'openchamber-ru' }
 
-$Version = '1.2.3'
+$Version = '1.2.4'
 $Dist = Join-Path $Project 'dist'
 $Build = Join-Path $Project 'build'
 $Payload = Join-Path $Build 'payload'

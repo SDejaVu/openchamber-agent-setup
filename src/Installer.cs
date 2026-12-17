@@ -1433,6 +1433,10 @@ namespace OpenChamberAgentSetup
         private bool StopCuaProcesses()
         {
             string rootFull = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+            string actualProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            bool realProfile = string.Equals(Path.GetFullPath(root).TrimEnd('\\'), Path.GetFullPath(actualProfile).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            int currentSession = -1;
+            try { currentSession = Process.GetCurrentProcess().SessionId; } catch { }
             bool killed = false;
             foreach (string name in new string[] { "cua-driver", "cua-driver-uia", "cua-cursor-theme" })
             {
@@ -1445,9 +1449,19 @@ namespace OpenChamberAgentSetup
                     {
                         string path = null;
                         try { path = p.MainModule.FileName; } catch { }
-                        if (string.IsNullOrEmpty(path)) continue;
-                        string fullPath = Path.GetFullPath(path);
-                        if (!fullPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.IsNullOrEmpty(path))
+                        {
+                            // Фоновый daemon CUA Driver может скрывать путь к исполняемому файлу.
+                            // При установке в реальный профиль останавливаем такие процессы
+                            // этой же сессии; в тестовой песочнице чужие процессы не трогаем.
+                            if (!realProfile) continue;
+                            try { if (currentSession >= 0 && p.SessionId != currentSession) continue; } catch { }
+                        }
+                        else
+                        {
+                            string fullPath = Path.GetFullPath(path);
+                            if (!fullPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
+                        }
                         if (!p.HasExited)
                         {
                             p.Kill();
@@ -1987,7 +2001,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.3";
+            badge.Text = "v1.2.4";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
