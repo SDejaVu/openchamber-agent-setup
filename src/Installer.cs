@@ -1400,18 +1400,122 @@ namespace OpenChamberAgentSetup
             }
         }
 
+        private static bool SameFileContent(string first, string second)
+        {
+            try
+            {
+                FileInfo a = new FileInfo(first);
+                FileInfo b = new FileInfo(second);
+                if (a.Length != b.Length) return false;
+                using (FileStream sa = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (FileStream sb = new FileStream(second, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    byte[] ba = new byte[65536];
+                    byte[] bb = new byte[65536];
+                    while (true)
+                    {
+                        int na = sa.Read(ba, 0, ba.Length);
+                        int nb = sb.Read(bb, 0, bb.Length);
+                        if (na != nb) return false;
+                        if (na == 0) return true;
+                        for (int i = 0; i < na; i++)
+                        {
+                            if (ba[i] != bb[i]) return false;
+                        }
+                    }
+                }
+            }
+            catch { return false; }
+        }
+
+        // Останавливает только процессы CUA Driver, запущенные из целевого профиля
+        // (чтобы не трогать другой профиль при установке в песочницу или рядом).
+        private bool StopCuaProcesses()
+        {
+            string rootFull = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+            bool killed = false;
+            foreach (string name in new string[] { "cua-driver", "cua-driver-uia", "cua-cursor-theme" })
+            {
+                Process[] processes;
+                try { processes = Process.GetProcessesByName(name); }
+                catch { continue; }
+                foreach (Process p in processes)
+                {
+                    try
+                    {
+                        string path = null;
+                        try { path = p.MainModule.FileName; } catch { }
+                        if (string.IsNullOrEmpty(path)) continue;
+                        string fullPath = Path.GetFullPath(path);
+                        if (!fullPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!p.HasExited)
+                        {
+                            p.Kill();
+                            killed = true;
+                        }
+                        try { p.WaitForExit(3000); } catch { }
+                    }
+                    catch { }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+            }
+            return killed;
+        }
+
         private void InstallCua()
         {
             string src = Path.Combine(payloadDir, "cua-driver");
             string release = Path.Combine(src, "release");
             string binDir = Path.Combine(root, "AppData", "Local", "Programs", "Cua", "cua-driver", "bin");
             Directory.CreateDirectory(binDir);
+            if (StopCuaProcesses())
+            {
+                Log("Остановлены запущенные процессы CUA Driver, чтобы обновить файлы");
+                Thread.Sleep(500);
+            }
             int copied = 0;
+            int kept = 0;
             foreach (string file in Directory.GetFiles(release, "*", SearchOption.AllDirectories))
             {
                 string rel = file.Substring(release.Length).TrimStart('\\', '/');
-                CopyFile(file, Path.Combine(binDir, rel), false, false, null);
-                copied++;
+                string dst = Path.Combine(binDir, rel);
+                try
+                {
+                    CopyFile(file, dst, false, false, null);
+                    copied++;
+                }
+                catch (IOException ex)
+                {
+                    if (File.Exists(dst))
+                    {
+                        if (SameFileContent(file, dst))
+                        {
+                            Log("[=] CUA Driver: " + rel + " уже актуален (файл используется процессом)");
+                        }
+                        else
+                        {
+                            Warn("CUA Driver: не удалось обновить " + rel + " (" + ex.Message + ") — оставлена существующая версия; закройте OpenChamber и повторите установку.");
+                        }
+                        kept++;
+                    }
+                    else throw;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    if (File.Exists(dst))
+                    {
+                        if (SameFileContent(file, dst))
+                        {
+                            Log("[=] CUA Driver: " + rel + " уже актуален (файл используется процессом)");
+                        }
+                        else
+                        {
+                            Warn("CUA Driver: не удалось обновить " + rel + " (" + ex.Message + ") — оставлена существующая версия; закройте OpenChamber и повторите установку.");
+                        }
+                        kept++;
+                    }
+                    else throw;
+                }
             }
             string exePath = Path.Combine(binDir, "cua-driver.exe");
             if (!File.Exists(exePath)) throw new InvalidOperationException("cua-driver.exe не найден после установки");
@@ -1421,7 +1525,7 @@ namespace OpenChamberAgentSetup
             string version = "";
             string versionFile = Path.Combine(src, "version.txt");
             if (File.Exists(versionFile)) version = File.ReadAllText(versionFile).Trim();
-            Log("CUA Driver" + (version.Length > 0 ? " " + version : "") + " установлен: " + binDir + " (" + copied + " файлов)");
+            Log("CUA Driver" + (version.Length > 0 ? " " + version : "") + " установлен: " + binDir + " (" + copied + " файлов" + (kept > 0 ? ", сохранено существующих: " + kept : "") + ")");
             Log("Навыки CUA Driver: " + skills + " файлов в " + skillDst);
 
             Directory.CreateDirectory(opencodeDir);
@@ -1883,7 +1987,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.2";
+            badge.Text = "v1.2.3";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

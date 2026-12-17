@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.2. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.3. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.2.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.3.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -42,19 +42,19 @@ function New-FakeOllama([string]$Root) {
 $HomeDir = $env:USERPROFILE
 $LiveAssets = Join-Path $env:LOCALAPPDATA 'Programs\@openchamberelectron\resources\web-dist\assets'
 $LiveRuKit = Join-Path $HomeDir '.config\openchamber\ru-patch'
-$LiveKatex = Get-ChildItem -LiteralPath $LiveAssets -Filter 'katex.min-*.js' | Select-Object -First 1
-if (-not $LiveKatex) { throw 'Live katex bundle not found' }
-$KatexName = $LiveKatex.Name
+$KatexBackupFile = Get-ChildItem -LiteralPath (Join-Path $LiveRuKit 'backup-auto') -Recurse -Filter 'katex.min-*.js' |
+    Where-Object { -not (Read-Utf8 $_.FullName).Contains('import("./ru-RU.js")') } |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $KatexBackupFile) { throw 'Live original katex backup not found in backup-auto' }
+$KatexName = $KatexBackupFile.Name
 $KatexBase = [System.IO.Path]::GetFileNameWithoutExtension($KatexName)
-$KatexBackup = Join-Path $LiveRuKit ("backup-auto\{0}\{1}" -f $KatexBase, $KatexName)
-if (-not (Test-Path -LiteralPath $KatexBackup)) { throw "Live original katex backup not found: $KatexBackup" }
-if ((Read-Utf8 $KatexBackup).Contains('import("./ru-RU.js")')) { throw 'Live katex backup is already patched' }
-$LivePen = Get-ChildItem -LiteralPath $LiveAssets -Filter 'penDragRelay-*.js' | Select-Object -First 1
-if (-not $LivePen) { throw 'Live penDragRelay bundle not found' }
-$PenName = $LivePen.Name
-$PenBackup = Join-Path $LiveRuKit ("backup-auto\{0}\{1}" -f $KatexBase, $PenName)
-if (-not (Test-Path -LiteralPath $PenBackup)) { throw "Live original penDragRelay backup not found: $PenBackup" }
-if ((Read-Utf8 $PenBackup).Contains('import("./ru-flavor.js")')) { throw 'Live penDragRelay backup is already patched' }
+$KatexBackup = $KatexBackupFile.FullName
+$PenBackupFile = Get-ChildItem -LiteralPath (Join-Path $LiveRuKit 'backup-auto') -Recurse -Filter 'penDragRelay-*.js' |
+    Where-Object { -not (Read-Utf8 $_.FullName).Contains('import("./ru-flavor.js")') } |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $PenBackupFile) { throw 'Live original penDragRelay backup not found in backup-auto' }
+$PenName = $PenBackupFile.Name
+$PenBackup = $PenBackupFile.FullName
 
 $OwnerName = $null
 $OwnerOriginal = $null
@@ -274,7 +274,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.2')) 'installed README mentions version 1.2.2'
+Assert-True ($setupReadme.Contains('1.2.3')) 'installed README mentions version 1.2.3'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -413,6 +413,29 @@ Assert-CuaInstalled $cuaOnly 'cua-only'
 $ccfg = (Read-Utf8 (Join-Path $cuaOnly '.config\opencode\opencode.json')) | ConvertFrom-Json
 Assert-True ($ccfg.mcp.servers.'cua-driver'.command[0] -eq (Join-Path $cuaOnly 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe')) 'cua-only: opencode.json created with cua MCP'
 Assert-NoFile (Join-Path $cuaOnly '.config\opencode\AGENTS.md') 'cua-only: agent config not installed'
+
+# Locked CUA executable: installer must stop the running target-profile process and replace the file.
+Write-Host 'Test 3b: locked CUA Driver executable...'
+$lockedRoot = Join-Path $Base 'locked-cua-profile'
+$lockedBin = Join-Path $lockedRoot 'AppData\Local\Programs\Cua\cua-driver\bin'
+New-Item -ItemType Directory -Force -Path $lockedBin | Out-Null
+$lockedExe = Join-Path $lockedBin 'cua-driver.exe'
+Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $lockedExe -Force
+$lockedProc = Start-Process -FilePath $lockedExe -ArgumentList @('-n', '30', '127.0.0.1') -PassThru -WindowStyle Hidden
+try {
+    Start-Sleep -Milliseconds 400
+    Assert-True (-not $lockedProc.HasExited) 'locked CUA test: fake running process started'
+    $lockedLog = Join-Path $Base 'locked-cua.log'
+    $code = Invoke-Setup $lockedRoot $partApp $lockedLog 'cua'
+    Assert-True ($code -eq 0) "locked CUA install exit code 0 (got $code)"
+    $lockedLogText = Read-Utf8 $lockedLog
+    Assert-True ($lockedLogText -notmatch '\[!\]') 'locked CUA install completed without warnings after stopping process'
+    Assert-True ($lockedProc.HasExited) 'locked CUA test: target-profile process was stopped'
+    Assert-CuaInstalled $lockedRoot 'locked CUA'
+}
+finally {
+    if ($lockedProc -and -not $lockedProc.HasExited) { Stop-Process -Id $lockedProc.Id -Force -ErrorAction SilentlyContinue }
+}
 
 # ---------- Test 4: provider API connection + cost optimization ----------
 Write-Host 'Test 4: provider API mock + optimization...'
