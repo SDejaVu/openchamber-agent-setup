@@ -255,6 +255,16 @@ namespace OpenChamberAgentSetup
 
     public static class ProviderApi
     {
+        static ProviderApi()
+        {
+            // .NET Framework defaults to older protocols on some Windows setups; real provider APIs require TLS 1.2+.
+            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 12288); }
+            catch
+            {
+                try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { }
+            }
+        }
+
         public static readonly ProviderSpec[] All = new ProviderSpec[]
         {
             new ProviderSpec("deepseek", "DeepSeek", "DeepSeek", "https://api.deepseek.com", "/models", "основной экономный провайдер · deepseek-flash"),
@@ -2046,7 +2056,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.6";
+            badge.Text = "v1.2.7";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
