@@ -366,6 +366,67 @@ namespace OpenChamberAgentSetup
                 return Fail("ошибка запроса: " + ex.Message);
             }
         }
+
+        public static ProviderValidationResult ValidateOpenAIAdmin(string rawKey, string mockApiBase)
+        {
+            string key = (rawKey ?? "").Trim();
+            if (key.Length == 0) return Fail("пустой ключ");
+            if (key.Any(char.IsWhiteSpace)) return Fail("ключ содержит пробелы или переносы строк");
+            bool mock = !string.IsNullOrEmpty(mockApiBase);
+            string baseUrl = mock
+                ? mockApiBase.Trim().TrimEnd('/') + "/openai/organization/costs"
+                : "https://api.openai.com/v1/organization/costs";
+            long endSec = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            long startSec = endSec - 30L * 86400L;
+            string url = baseUrl + "?start_time=" + startSec + "&end_time=" + endSec + "&bucket_width=1d&limit=1";
+            try
+            {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "GET";
+                request.Timeout = 20000;
+                request.ReadWriteTimeout = 20000;
+                request.UserAgent = "OpenChamber-Agent-Setup/1.2";
+                request.Accept = "application/json";
+                request.Headers[HttpRequestHeader.Authorization] = "Bearer " + key;
+                request.AllowAutoRedirect = true;
+                request.ServicePoint.Expect100Continue = false;
+                if (mock) request.Proxy = null;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                {
+                    int code = (int)response.StatusCode;
+                    if (code >= 200 && code < 300)
+                    {
+                        ProviderValidationResult ok = new ProviderValidationResult();
+                        ok.Ok = true;
+                        ok.Status = code;
+                        ok.Message = "HTTP " + code;
+                        return ok;
+                    }
+                    return Fail("API вернул HTTP " + code);
+                }
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                if (response != null)
+                {
+                    int code = (int)response.StatusCode;
+                    string message;
+                    if (code == 401) message = "Admin-ключ отклонён (HTTP 401)";
+                    else if (code == 403) message = "Admin-ключу не хватает права api.usage.read (HTTP 403)";
+                    else message = "API вернул HTTP " + code;
+                    ProviderValidationResult fail = Fail(message);
+                    fail.Status = code;
+                    return fail;
+                }
+                if (ex.Status == WebExceptionStatus.Timeout) return Fail("превышено время ожидания ответа API");
+                return Fail("нет связи с API: " + ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return Fail("ошибка запроса: " + ex.Message);
+            }
+        }
     }
 
     public class InstallerEngine
@@ -1883,14 +1944,25 @@ namespace OpenChamberAgentSetup
             }
             if (adminKey.Length > 0)
             {
-                try
+                Log("Проверка OpenAI Admin API-ключа…");
+                ProviderValidationResult avr = ProviderApi.ValidateOpenAIAdmin(adminKey, options.MockApiBase);
+                if (!avr.Ok)
                 {
-                    SaveOpenAIAdminKey(adminKey);
+                    result.Errors.Add("OpenAI Admin API: " + avr.Message);
+                    Log("[ОШИБКА] OpenAI Admin API: " + avr.Message);
                 }
-                catch (Exception ex)
+                else
                 {
-                    result.Errors.Add("OpenAI Admin API: " + ex.Message);
-                    Log("[ОШИБКА] OpenAI Admin API: " + ex.Message);
+                    Log("[OK] OpenAI Admin API-ключ подтверждён API (" + avr.Message + ")");
+                    try
+                    {
+                        SaveOpenAIAdminKey(adminKey);
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Errors.Add("OpenAI Admin API: " + ex.Message);
+                        Log("[ОШИБКА] OpenAI Admin API: " + ex.Message);
+                    }
                 }
             }
             if (confirmed.Count > 0) OptimizeModels(confirmed);
@@ -2308,7 +2380,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.10";
+            badge.Text = "v1.2.11";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
@@ -2710,6 +2782,9 @@ namespace OpenChamberAgentSetup
         private Button laterButton;
         private TextBox adminBox;
         private Label adminStatus;
+        private Button adminCheckButton;
+        private string adminVerifiedKey;
+        private int adminGeneration;
         public Dictionary<string, string> ResultKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public string ResultAdminKey = "";
 
@@ -2795,6 +2870,17 @@ namespace OpenChamberAgentSetup
             adminBox.UseSystemPasswordChar = true;
             Controls.Add(adminBox);
 
+            adminCheckButton = new Button();
+            adminCheckButton.Text = "Проверить";
+            adminCheckButton.Location = new Point(476, 447);
+            adminCheckButton.Size = new Size(94, 28);
+            adminCheckButton.FlatStyle = FlatStyle.Flat;
+            adminCheckButton.FlatAppearance.BorderColor = Border;
+            adminCheckButton.BackColor = Color.White;
+            adminCheckButton.ForeColor = Ink;
+            adminCheckButton.Click += delegate { StartAdminVerify(); };
+            Controls.Add(adminCheckButton);
+
             adminStatus = new Label();
             adminStatus.AutoSize = false;
             adminStatus.Location = new Point(26, 479);
@@ -2805,10 +2891,18 @@ namespace OpenChamberAgentSetup
             Controls.Add(adminStatus);
             adminBox.TextChanged += delegate
             {
+                adminGeneration++;
+                adminVerifiedKey = null;
+                adminCheckButton.Enabled = true;
                 adminStatus.ForeColor = Muted;
                 adminStatus.Text = adminBox.Text.Trim().Length == 0
                     ? "Не указан — расход OpenChamber будет считаться по локальной базе OpenCode"
-                    : "Будет сохранён локально; расход OpenAI появится по данным кабинета (Admin API)";
+                    : "Нажмите «Проверить» для проверки Admin API-ключа";
+            };
+            adminBox.Leave += delegate
+            {
+                string key = adminBox.Text.Trim();
+                if (key.Length > 0 && adminVerifiedKey != key) StartAdminVerify();
             };
 
             showKeys = new CheckBox();
@@ -2977,11 +3071,59 @@ namespace OpenChamberAgentSetup
             worker.Start();
         }
 
+        private void StartAdminVerify()
+        {
+            string key = adminBox.Text.Trim();
+            if (key.Length == 0)
+            {
+                adminGeneration++;
+                adminVerifiedKey = null;
+                adminCheckButton.Enabled = true;
+                adminStatus.ForeColor = Muted;
+                adminStatus.Text = "Не указан — расход OpenChamber будет считаться по локальной базе OpenCode";
+                return;
+            }
+            int generation = ++adminGeneration;
+            adminVerifiedKey = null;
+            adminCheckButton.Enabled = false;
+            adminStatus.ForeColor = Muted;
+            adminStatus.Text = "Проверка Admin API-ключа через API…";
+            Thread worker = new Thread(delegate()
+            {
+                ProviderValidationResult validation = ProviderApi.ValidateOpenAIAdmin(key, options.MockApiBase);
+                try
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke((Action)delegate
+                    {
+                        if (adminGeneration != generation) return;
+                        adminCheckButton.Enabled = true;
+                        if (validation.Ok)
+                        {
+                            adminVerifiedKey = key;
+                            adminStatus.ForeColor = OkColor;
+                            adminStatus.Text = "Admin-ключ подтверждён — расход OpenAI будет по данным кабинета (Admin API)";
+                        }
+                        else
+                        {
+                            adminVerifiedKey = null;
+                            adminStatus.ForeColor = WarnColor;
+                            adminStatus.Text = "Ошибка: " + validation.Message;
+                        }
+                    });
+                }
+                catch { }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
         private void OnConnectClick(object sender, EventArgs e)
         {
             connectButton.Enabled = false;
             laterButton.Enabled = false;
             showKeys.Enabled = false;
+            adminCheckButton.Enabled = false;
             bool allOk = true;
             ProviderRow firstBad = null;
             foreach (ProviderRow row in rows)
@@ -3019,12 +3161,46 @@ namespace OpenChamberAgentSetup
                 }
                 Application.DoEvents();
             }
+            string adminKey = adminBox.Text.Trim();
+            bool adminBad = false;
+            if (adminKey.Length > 0 && adminVerifiedKey != adminKey)
+            {
+                adminGeneration++;
+                adminStatus.ForeColor = Muted;
+                adminStatus.Text = "Проверка Admin API-ключа через API…";
+                adminStatus.Refresh();
+                Application.DoEvents();
+                ProviderValidationResult av = ProviderApi.ValidateOpenAIAdmin(adminKey, options.MockApiBase);
+                adminCheckButton.Enabled = true;
+                if (av.Ok)
+                {
+                    adminVerifiedKey = adminKey;
+                    adminStatus.ForeColor = OkColor;
+                    adminStatus.Text = "Admin-ключ подтверждён — расход OpenAI будет по данным кабинета (Admin API)";
+                }
+                else
+                {
+                    adminVerifiedKey = null;
+                    adminStatus.ForeColor = WarnColor;
+                    adminStatus.Text = "Ошибка: " + av.Message;
+                    allOk = false;
+                    adminBad = true;
+                }
+                Application.DoEvents();
+            }
+            else if (adminKey.Length == 0)
+            {
+                adminStatus.ForeColor = Muted;
+                adminStatus.Text = "Не указан — расход OpenChamber будет считаться по локальной базе OpenCode";
+            }
             if (!allOk)
             {
                 connectButton.Enabled = true;
                 laterButton.Enabled = true;
                 showKeys.Enabled = true;
+                adminCheckButton.Enabled = true;
                 if (firstBad != null) firstBad.Box.Focus();
+                else if (adminBad) adminBox.Focus();
                 return;
             }
             ResultKeys.Clear();

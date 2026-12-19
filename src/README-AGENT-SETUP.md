@@ -1,6 +1,6 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.10**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.11**.
 
 ## Что установлено
 
@@ -9,14 +9,14 @@
 | Конфигурация агента | `%USERPROFILE%\.config\opencode` | `AGENTS.md` (русские правила, Claude-режим, бюджет токенов, модели, навыки), `opencode.json` (провайдеры, агенты, права), команды, стили ответа, скрипты |
 | Навыки | `%USERPROFILE%\.config\opencode\skills`, `%USERPROFILE%\.claude\skills`, `%USERPROFILE%\.agents\skills` | каталог навыков с оптимизацией видимости (`skills-admin`: 411 скрыто, 102 видимы), 7 навыков Claude-режима, навыки `.agents` |
 | Темы | `%USERPROFILE%\.config\openchamber\themes` | Claude Dark и Claude Light, выбраны в настройках OpenChamber |
-| Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.0 (расход OpenAI: Admin API по данным кабинета + запасной расчёт по локальной базе OpenCode), `xai-usage`, `openchamber-nvitop` (монитор GPU) |
+| Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.1 (расход OpenAI: Admin API по данным кабинета + запасной расчёт по локальной базе OpenCode; при ошибке Admin API в карточке видна строка «Admin API» с причиной), `xai-usage`, `openchamber-nvitop` (монитор GPU) |
 | CUA Driver | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`, `%USERPROFILE%\.cua-driver\skills\cua-driver` | `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe`, навык CUA; MCP-сервер `cua-driver` прописан в `opencode.json` с путём под текущий профиль |
 | Русская локализация | `%USERPROFILE%\.config\openchamber\ru-patch` | `ru-RU.js`, `ru-flavor.js`, `reapply.js`, `watch-ru.js`, `autostart.js`, команды установки/удаления; патч OpenChamber 2.10.1+ (проверено на 2.11.0: словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, карта локалей) и сторож автообновления в автозагрузке |
 | Локальные модели Ollama | `%USERPROFILE%\.config\opencode\ollama` | устанавливаются **только если Ollama обнаружена** на целевом профиле/ПК: `Modelfile.*`, лаунчеры, README, автозагрузка. Если Ollama не найдена, настройки локального ИИ (`providers.ollama`, агенты `local`/`free`/`worker`, `mode-switch`, команды `free`/`normal`) пропускаются |
 
 ## Подключение провайдеров по API
 
-На шаге «Подключение провайдеров по API» можно ввести ключи DeepSeek, xAI и OpenAI. Каждый ключ сразу проверяется запросом к API провайдера; после подтверждения ключ сохраняется в хранилище OpenCode (`%USERPROFILE%\.local\share\opencode\opencode.db`, таблица `credential`) и в `opencode.json`, после чего применяется оптимизация расхода. Отдельное необязательное поле **OpenAI Admin API-ключ** (`sk-admin-…`, право `api.usage.read`) сохраняется в `%USERPROFILE%\.config\opencode\secrets\openai-admin-key`: расширение `openai-usage` берёт из него расход OpenAI по данным кабинета (`GET /v1/organization/costs`), а без ключа считает по локальной базе OpenCode. В тихом режиме ключ задаётся параметром `/openai-admin=<ключ>`. Admin-ключ, как и остальные ключи, не встраивается в exe и не пишется в журнал.
+На шаге «Подключение провайдеров по API» можно ввести ключи DeepSeek, xAI и OpenAI. Каждый ключ сразу проверяется запросом к API провайдера; после подтверждения ключ сохраняется в хранилище OpenCode (`%USERPROFILE%\.local\share\opencode\opencode.db`, таблица `credential`) и в `opencode.json`, после чего применяется оптимизация расхода. Отдельное необязательное поле **OpenAI Admin API-ключ** (`sk-admin-…`, право `api.usage.read`) проверяется запросом к `GET /v1/organization/costs` и сохраняется в `%USERPROFILE%\.config\opencode\secrets\openai-admin-key`: расширение `openai-usage` берёт из него расход OpenAI по данным кабинета, а без ключа считает по локальной базе OpenCode. Если ключ указан, но отклонён/недоступен, установщик покажет ошибку и не станет сохранять неверный ключ, а в карточке появится строка «Admin API» с причиной. В тихом режиме ключ задаётся параметром `/openai-admin=<ключ>`. Admin-ключ, как и остальные ключи, не встраивается в exe и не пишется в журнал.
 
 - DeepSeek V4.1 Flash 1214 — основная модель с вариантами размышления: `build`, `plan`, `general`, `normal`, `reviewer` — `deepseek/deepseek-flash#high`; `architect`, `security` — `#max`; `chat`, `control`, `tester`, `researcher`, `explore` — `#low`; `docs`, `compaction`, `summary` — `#none`. `deepseek/deepseek-v4-pro` по умолчанию не используется (дороже и без входа изображений);
 - xAI — резерв `xai/grok-4.3`;

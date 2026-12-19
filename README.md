@@ -1,23 +1,29 @@
 # OpenChamber Agent Setup
 
-Установщик `OpenChamber-Agent-Setup-1.2.10.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
+Установщик `OpenChamber-Agent-Setup-1.2.11.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
 
 ## Установка
 
-Скачайте `OpenChamber-Agent-Setup-1.2.10.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
+Скачайте `OpenChamber-Agent-Setup-1.2.11.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
 
 ## Что внутри установщика
 
 - **Конфигурация агента**: `AGENTS.md` (русские правила, Claude-режим, бюджет токенов, модели, навыки), `opencode.json` (провайдеры, агенты, права, инструкции), команды, стили ответа, скрипты. Модели DeepSeek настроены на **V4.1 Flash 1214** с вариантами размышления: `high` для основной работы, плана, general и ревью; `max` для архитектуры и безопасности; `low` для чата, контроля, тестов, исследований и explore; `none` для документации, compaction и summary. Дорогой `deepseek/deepseek-v4-pro` по умолчанию не используется (он в 4,4 раза дороже на входе, в 3,3 раза на выходе и не принимает изображения). Если Ollama не обнаружена, локальные настройки (`providers.ollama`, агенты `local`/`free`/`worker`, плагин `mode-switch.js`, команды `free`/`normal`) исключаются.
 - **Навыки и Claude-режим**: 506 навыков OpenCode с уже применённым скрытием 411 лишних, `skills-admin`, 7 навыков и команды `~/.claude`, навыки `~/.agents/skills`.
 - **Темы**: Claude Dark и Claude Light с выбором в настройках OpenChamber.
-- **Расширения OpenChamber**: `files-nav`, `deepseek-usage`, `openai-usage` 0.2.0, `xai-usage`, `openchamber-nvitop` с регистрацией в `extensions.json`. `openai-usage` показывает расход OpenAI по данным кабинета через Admin API (`GET /v1/organization/costs`) при наличии Admin-ключа в `~/.config/opencode/secrets/openai-admin-key` или `OPENAI_ADMIN_KEY`; без ключа или при ошибке API автоматически считает по локальной базе OpenCode. Установщик не пишет в `disabledGuests` значения `false` (схема OpenChamber принимает только `true`) и очищает такие устаревшие записи при слиянии.
+- **Расширения OpenChamber**: `files-nav`, `deepseek-usage`, `openai-usage` 0.2.1, `xai-usage`, `openchamber-nvitop` с регистрацией в `extensions.json`. `openai-usage` показывает расход OpenAI по данным кабинета через Admin API (`GET /v1/organization/costs`) при наличии Admin-ключа в `~/.config/opencode/secrets/openai-admin-key` или `OPENAI_ADMIN_KEY`; без ключа или при ошибке API автоматически считает по локальной базе OpenCode, а при заданном, но не сработавшем ключе показывает строку «Admin API» с причиной. Установщик не пишет в `disabledGuests` значения `false` (схема OpenChamber принимает только `true`) и очищает такие устаревшие записи при слиянии.
 - **CUA Driver**: упакованные бинарники `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe` и навык `cua-driver`; установка в `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` и `%USERPROFILE%\.cua-driver\skills\cua-driver`, прописывание MCP-сервера `cua-driver` в `opencode.json` с путём под целевой профиль.
 - **Русская локализация (OpenChamber 2.10.1+, проверено на 2.11.0)**: комплект `ru-patch` (`reapply.js`, `watch-ru.js`, `autostart.js`, `ru-RU.js`, `ru-flavor.js`, команды install/uninstall), полный патч (словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, карта локалей), резервные копии `backup-auto\<бандл>\` и сторож автообновления `OpenChamber RU AutoPatch.vbs` → `watch-ru.js` в автозагрузке (нужен Node.js 18+).
 - **Локальные модели Ollama**: только если Ollama обнаружена в целевом профиле (`%LOCALAPPDATA%\Programs\Ollama\ollama.exe`) или в PATH текущего пользователя; иначе компонент пропускается, автозагрузка и файлы не создаются.
 - **Подключение провайдеров по API**: диалог ввода ключей DeepSeek, xAI, OpenAI и отдельного необязательного **OpenAI Admin API-ключа** (для точного расхода OpenAI по данным кабинета). Ключи провайдеров проверяются HTTP-запросом к API и сохраняются в `opencode.db` (таблица `credential`, через встроенный `sqlite3.exe`) и в `opencode.json`; Admin-ключ сохраняется только локально в `~/.config/opencode/secrets/openai-admin-key` и не попадает в `opencode.json` и журнал. После подключения сразу применяется оптимизация моделей (DeepSeek V4.1 Flash 1214 с вариантами `high`/`max`/`low`/`none`, xAI Grok резерв, только OpenAI — `gpt-6-luna-flex`, мелкие задачи — локальная Ollama при наличии). Кнопка «Настроить позже» пропускает шаг.
 
 API-ключи не встраиваются в exe и не попадают в журнал. История чатов, память и веса моделей в установщик не входят. Существующие `opencode.json`, `extensions.json`, `settings.json`, `preferences.json` и `config.json` расширений объединяются с текущими; перед изменением создаются резервные копии в `%USERPROFILE%\.config\openchamber\agent-installer-backup\<дата-время>\`.
+
+## Изменения 1.2.11
+
+- **OpenAI Admin API-ключ теперь проверяется**: в диалоге установки у поля Admin-ключа появилась кнопка «Проверить» (и автопроверка при подключении), в тихом режиме ключ из `/openai-admin=` также проверяется. Запрос идёт на `GET https://api.openai.com/v1/organization/costs` с TLS 1.2/1.3; при 401/403 установщик показывает причину (неверный ключ или нет права `api.usage.read`) и **не сохраняет неверный ключ**.
+- В `openai-usage` **0.2.1** добавлена видимая диагностика: если Admin-ключ задан, но запрос к Admin API не удался, в карточке «OpenAI · расход» появляется строка **«Admin API»** с причиной ошибки (раньше расширение молча показывало локальный ноль и баланс `$10.00`, что выглядело как неверные данные).
+- Включает все исправления 1.2.6–1.2.10.
 
 ## Изменения 1.2.10
 
@@ -90,7 +96,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 Пакет собирается из живых настроек текущего пользователя (`%USERPROFILE%\.config\opencode`, `%USERPROFILE%\.config\openchamber`, `%USERPROFILE%\.claude`, `%USERPROFILE%\.agents`, `%USERPROFILE%\.cua-driver`) и соседнего репозитория `openchamber-ru` (путь можно переопределить переменной `OPENCHAMBER_RU_DIR`). Также нужны установленный CUA Driver, `sqlite3.exe` в `PATH` и установленная OpenChamber для эталонных файлов русификации. При сборке выполняется проверка, что значения API-ключей не попали в пакет.
 
-Результат: `dist\OpenChamber-Agent-Setup-1.2.10.exe` и `dist\SHA256SUMS.txt`.
+Результат: `dist\OpenChamber-Agent-Setup-1.2.11.exe` и `dist\SHA256SUMS.txt`.
 
 ## Проверка
 

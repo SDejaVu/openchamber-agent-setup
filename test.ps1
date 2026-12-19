@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.10. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.11. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.10.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.11.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -223,11 +223,11 @@ $ext = (Read-Utf8 (Join-Path $och 'extensions.json')) | ConvertFrom-Json
 Assert-True ($ext.paths.Count -eq 5) 'five extension paths registered'
 Assert-True (@($ext.installedIds.PSObject.Properties).Count -eq 5 -and @($ext.installedIds.PSObject.Properties.Name) -contains (Join-Path $och 'extensions\openai-usage')) 'extensions.json records installedIds for registered extensions'
 $openaiPkg = (Read-Utf8 (Join-Path $och 'extensions\openai-usage\package.json')) | ConvertFrom-Json
-Assert-True ($openaiPkg.version -eq '0.2.0') 'openai-usage extension version 0.2.0 packaged'
+Assert-True ($openaiPkg.version -eq '0.2.1') 'openai-usage extension version 0.2.1 packaged'
 Assert-True ($null -eq $openaiPkg.openchamber.contributes.statusSection) 'openai-usage has no duplicate statusSection'
 Assert-True ($null -ne $openaiPkg.openchamber.contributes.quota) 'openai-usage still provides native quota card'
 $openaiSvc = Read-Utf8 (Join-Path $och 'extensions\openai-usage\service\main.ts')
-Assert-True ($openaiSvc.Contains('/v1/organization/costs') -and $openaiSvc.Contains('openai-admin-key')) 'openai-usage 0.2.0 packages Admin API spend with secret-file lookup'
+Assert-True ($openaiSvc.Contains('/v1/organization/costs') -and $openaiSvc.Contains('openai-admin-key') -and $openaiSvc.Contains("windows['Admin API']")) 'openai-usage 0.2.1 packages Admin API spend, secret-file lookup and visible Admin API error row'
 Assert-True ((Read-Utf8 (Join-Path $och 'extensions\openai-usage\service\main.js')).Contains('organization/costs')) 'openai-usage built service bundle includes Admin API code'
 Assert-True (-not ($ext.disabledGuests.PSObject.Properties.Name -contains 'files-nav') -and -not ($ext.disabledGuests.PSObject.Properties.Name -contains 'openai-usage') -and -not ($ext.disabledGuests.PSObject.Properties.Name -contains 'xai-usage')) 'fresh extensions.json does not list enabled guests as disabled'
 foreach ($p in @($ext.disabledGuests.PSObject.Properties)) { Assert-True ($p.Value -eq $true) ("disabledGuests value is literal true: " + $p.Name) }
@@ -283,7 +283,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.10')) 'installed README mentions version 1.2.10'
+Assert-True ($setupReadme.Contains('1.2.11')) 'installed README mentions version 1.2.11'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -469,14 +469,25 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
     def do_GET(self):
-        parts = self.path.strip('/').split('/')
-        ok = len(parts) == 2 and parts[1] == 'models' and self.headers.get('Authorization') == keys.get(parts[0])
-        if ok:
-            body = b'{"object":"list","data":[]}'
-            self.send_response(200)
+        path = self.path.split('?')[0]
+        parts = path.strip('/').split('/')
+        auth = self.headers.get('Authorization')
+        if path == '/openai/organization/costs':
+            ok = auth == 'Bearer sk-admin-test-1234567890'
+            if ok:
+                body = b'{"object":"list","data":[],"has_more":false,"next_page":null}'
+                self.send_response(200)
+            else:
+                body = b'{"error":{"message":"invalid admin key"}}'
+                self.send_response(401)
         else:
-            body = b'{"error":{"message":"invalid api key"}}'
-            self.send_response(401)
+            ok = len(parts) == 2 and parts[1] == 'models' and auth == keys.get(parts[0])
+            if ok:
+                body = b'{"object":"list","data":[]}'
+                self.send_response(200)
+            else:
+                body = b'{"error":{"message":"invalid api key"}}'
+                self.send_response(401)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -600,12 +611,24 @@ try {
     $paApp = Join-Path $Base 'provider-admin-only-app'
     $null = New-FakeApp $paApp
     $paLog = Join-Path $Base 'provider-admin-only.log'
-    $code = Invoke-Setup $pa $paApp $paLog 'config' @('/openai-admin=' + $adminKey)
+    $code = Invoke-Setup $pa $paApp $paLog 'config' @('/mock-api=' + $mockBase, '/openai-admin=' + $adminKey)
     Assert-True ($code -eq 0) "admin-only exit code 0 (got $code)"
     $paKeyPath = Join-Path $pa '.config\opencode\secrets\openai-admin-key'
     Assert-File $paKeyPath 'admin-only: OpenAI Admin API key file saved'
     Assert-True ((Read-Utf8 $paKeyPath) -eq $adminKey) 'admin-only: key content matches'
     Assert-True (-not (Read-Utf8 $paLog).Contains($adminKey)) 'admin-only: key not written to log'
+    Assert-True ((Read-Utf8 $paLog).Contains('OpenAI Admin API') -and (Read-Utf8 $paLog).Contains('HTTP 200')) 'admin-only: key validated via Admin API'
+
+    # 4e. Invalid Admin key: API returns 401, installer fails and stores nothing.
+    $pbad = Join-Path $Base 'provider-admin-bad'
+    $pbadApp = Join-Path $Base 'provider-admin-bad-app'
+    $null = New-FakeApp $pbadApp
+    $pbadLog = Join-Path $Base 'provider-admin-bad.log'
+    $code = Invoke-Setup $pbad $pbadApp $pbadLog 'config' @('/mock-api=' + $mockBase, '/openai-admin=sk-admin-bad-key')
+    Assert-True ($code -eq 1) "invalid admin key exit code 1 (got $code)"
+    Assert-NoFile (Join-Path $pbad '.config\opencode\secrets\openai-admin-key') 'invalid admin key: key file not saved'
+    $pbadLogText = Read-Utf8 $pbadLog
+    Assert-True ($pbadLogText.Contains('HTTP 401') -and -not $pbadLogText.Contains('sk-admin-bad-key')) 'invalid admin key: logs HTTP 401 without key value'
 }
 finally {
     if ($mockProc -and -not $mockProc.HasExited) { Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue }
