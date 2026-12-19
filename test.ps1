@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.7. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.8. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.7.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.8.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -280,7 +280,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.7')) 'installed README mentions version 1.2.7'
+Assert-True ($setupReadme.Contains('1.2.8')) 'installed README mentions version 1.2.8'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -325,8 +325,8 @@ Write-Utf8NoBom (Join-Path $eoch 'extensions.json') @'
   "storageIds": { "files-nav": "existing-storage-id-1234", "other-ext": "other-storage-id" }
 }
 '@
-Write-Utf8NoBom (Join-Path $eoch 'settings.json') '{"lightThemeId":"old-light","darkThemeId":"old-dark","customSetting":"keep"}'
-Write-Utf8NoBom (Join-Path $eoch 'preferences.json') '{"version":1,"fields":{"lightThemeId":{"updatedAt":1,"value":"old-light"},"notifyOnSubtasks":{"updatedAt":1,"value":true}}}'
+Write-Utf8NoBom (Join-Path $eoch 'settings.json') '{"lightThemeId":"old-light","darkThemeId":"old-dark","customSetting":"keep","usageDropdownProviders":["deepseek","xai"]}'
+Write-Utf8NoBom (Join-Path $eoch 'preferences.json') '{"version":1,"fields":{"lightThemeId":{"updatedAt":1,"value":"old-light"},"notifyOnSubtasks":{"updatedAt":1,"value":true},"usageDropdownProviders":{"updatedAt":1,"value":["deepseek","xai"]}}}'
 $existLog = Join-Path $Base 'existing.log'
 $code = Invoke-Setup $exist $existApp $existLog
 Assert-True ($code -eq 0) "existing install exit code 0 (got $code)"
@@ -374,8 +374,10 @@ Assert-True (-not ($eext.disabledGuests.PSObject.Properties.Name -contains 'file
 foreach ($p in @($eext.disabledGuests.PSObject.Properties)) { Assert-True ($p.Value -eq $true) ("merged disabledGuests value is literal true: " + $p.Name) }
 $eset = (Read-Utf8 (Join-Path $eoch 'settings.json')) | ConvertFrom-Json
 Assert-True ($eset.customSetting -eq 'keep' -and $eset.lightThemeId -eq 'claude-light' -and $eset.darkThemeId -eq 'claude-dark') 'settings merged and theme updated'
+Assert-True (($eset.usageDropdownProviders -contains 'deepseek') -and ($eset.usageDropdownProviders -contains 'xai') -and ($eset.usageDropdownProviders -contains 'ext-openai-usage') -and ($eset.usageDropdownProviders -contains 'ext-xai-usage')) 'usage provider list keeps existing entries and adds extension providers'
 $eprefs = (Read-Utf8 (Join-Path $eoch 'preferences.json')) | ConvertFrom-Json
 Assert-True ($eprefs.fields.notifyOnSubtasks.value -eq $true -and $eprefs.fields.lightThemeId.value -eq 'claude-light') 'preferences merged and theme updated'
+Assert-True (($eprefs.fields.usageDropdownProviders.value -contains 'deepseek') -and ($eprefs.fields.usageDropdownProviders.value -contains 'ext-openai-usage') -and ($eprefs.fields.usageDropdownProviders.value -contains 'ext-xai-usage')) 'preferences usage provider list adds extension providers'
 Assert-KatexPatched $existAssets 'existing-profile katex'
 Assert-File (Join-Path $eoch 'ru-patch\watch-config.json') 'existing-profile watch config created'
 
@@ -388,6 +390,8 @@ Assert-True ($ecfg2.provider.deepseek.options.apiKey -eq 'sk-existing-1234567890
 Assert-True ($ecfg2.mcp.servers.'cua-driver'.command[0] -eq (Join-Path $exist 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe')) 'cua MCP path still correct after second run'
 $eext2 = (Read-Utf8 (Join-Path $eoch 'extensions.json')) | ConvertFrom-Json
 Assert-True ($eext2.paths.Count -eq 6) 'extension paths not duplicated on second run'
+$eset2 = (Read-Utf8 (Join-Path $eoch 'settings.json')) | ConvertFrom-Json
+Assert-True (@($eset2.usageDropdownProviders | Where-Object { $_ -eq 'ext-openai-usage' }).Count -eq 1 -and @($eset2.usageDropdownProviders | Where-Object { $_ -eq 'ext-xai-usage' }).Count -eq 1) 'usage extension providers not duplicated on second run'
 $backupsAfter = @(Get-ChildItem -LiteralPath (Join-Path $eoch 'agent-installer-backup') -Directory | Sort-Object Name)
 Assert-True ($backupsAfter.Count -eq 2) 'second run creates its own backup dir'
 $bdir2 = $backupsAfter[$backupsAfter.Count - 1].FullName

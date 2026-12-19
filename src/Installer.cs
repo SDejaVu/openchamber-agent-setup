@@ -978,6 +978,83 @@ namespace OpenChamberAgentSetup
             if (registryExisted) BackupFile(registryPath, "openchamber/extensions.json");
             Json.SaveObject(registryPath, registry);
             Log("Зарегистрировано расширений: " + installed + " в extensions.json");
+            EnsureUsageExtensionProviders();
+        }
+
+        private static bool IsListValue(object value)
+        {
+            return value != null && !(value is string) && value is IEnumerable;
+        }
+
+        private static bool EnsureListContainsAny(List<object> list, string[] values)
+        {
+            bool changed = false;
+            foreach (string value in values)
+            {
+                bool found = false;
+                foreach (object item in list)
+                {
+                    string s = item as string;
+                    if (s != null && string.Equals(s, value, StringComparison.OrdinalIgnoreCase)) { found = true; break; }
+                }
+                if (!found) { list.Add(value); changed = true; }
+            }
+            return changed;
+        }
+
+        // OpenChamber keeps a saved list of providers shown in the "Usage" section.
+        // Existing profiles may have a list from before ext-openai-usage / ext-xai-usage
+        // existed, which hides the usage extensions even when they are installed and running.
+        private void EnsureUsageExtensionProviders()
+        {
+            string[] ids = new string[] { "ext-openai-usage", "ext-xai-usage" };
+            string settingsPath = Path.Combine(openchamberDir, "settings.json");
+            if (File.Exists(settingsPath))
+            {
+                Dictionary<string, object> settings = Json.ParseObject(settingsPath);
+                object listObj;
+                if (settings.TryGetValue("usageDropdownProviders", out listObj) && IsListValue(listObj))
+                {
+                    List<object> list = AsList(listObj);
+                    if (EnsureListContainsAny(list, ids))
+                    {
+                        BackupFile(settingsPath, "openchamber/settings.json");
+                        settings["usageDropdownProviders"] = list.ToArray();
+                        Json.SaveObject(settingsPath, settings);
+                        Log("[OK] В список провайдеров «Использование» добавлены расширения OpenAI · расход и xAI · баланс");
+                    }
+                }
+            }
+            string prefsPath = Path.Combine(openchamberDir, "preferences.json");
+            if (File.Exists(prefsPath))
+            {
+                Dictionary<string, object> prefs = Json.ParseObject(prefsPath);
+                object fieldsObj;
+                Dictionary<string, object> fields = null;
+                if (prefs.TryGetValue("fields", out fieldsObj)) fields = fieldsObj as Dictionary<string, object>;
+                if (fields != null)
+                {
+                    object fieldObj;
+                    Dictionary<string, object> field = null;
+                    if (fields.TryGetValue("usageDropdownProviders", out fieldObj)) field = fieldObj as Dictionary<string, object>;
+                    if (field != null)
+                    {
+                        object valObj;
+                        if (field.TryGetValue("value", out valObj) && IsListValue(valObj))
+                        {
+                            List<object> list = AsList(valObj);
+                            if (EnsureListContainsAny(list, ids))
+                            {
+                                BackupFile(prefsPath, "openchamber/preferences.json");
+                                field["value"] = list.ToArray();
+                                field["updatedAt"] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+                                Json.SaveObject(prefsPath, prefs);
+                                Log("[OK] Список провайдеров «Использование» обновлён в preferences.json");
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         private static void RemoveKeysByLeaf(Dictionary<string, object> dict, string name)
@@ -2056,7 +2133,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.7";
+            badge.Text = "v1.2.8";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
