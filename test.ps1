@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.5. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.6. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.5.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.6.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -280,7 +280,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.5')) 'installed README mentions version 1.2.5'
+Assert-True ($setupReadme.Contains('1.2.6')) 'installed README mentions version 1.2.6'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
