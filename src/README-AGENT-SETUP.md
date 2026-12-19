@@ -1,6 +1,6 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.13**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.14**.
 
 ## Что установлено
 
@@ -9,7 +9,7 @@
 | Конфигурация агента | `%USERPROFILE%\.config\opencode` | `AGENTS.md` (русские правила, Claude-режим, бюджет токенов, модели, навыки), `opencode.json` (провайдеры, агенты, права), команды, стили ответа, скрипты |
 | Навыки | `%USERPROFILE%\.config\opencode\skills`, `%USERPROFILE%\.claude\skills`, `%USERPROFILE%\.agents\skills` | каталог навыков с оптимизацией видимости (`skills-admin`: 411 скрыто, 102 видимы), 7 навыков Claude-режима, навыки `.agents` |
 | Темы | `%USERPROFILE%\.config\openchamber\themes` | Claude Dark и Claude Light, выбраны в настройках OpenChamber |
-| Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.3 (расход OpenAI: Admin API по данным кабинета + запасной расчёт по локальной базе OpenCode; при ошибке Admin API в карточке видна строка «Admin API» с HTTP-статусом и сокращённым текстом ответа OpenAI), `xai-usage`, `openchamber-nvitop` (монитор GPU) |
+| Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.4 (расход OpenAI: Admin API по данным кабинета через прокси из окружения или системный прокси Windows + запасной расчёт по локальной базе OpenCode; при ошибке Admin API в карточке видна строка «Admin API» с HTTP-статусом и сокращённым текстом ответа OpenAI), `xai-usage`, `openchamber-nvitop` (монитор GPU) |
 | CUA Driver | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`, `%USERPROFILE%\.cua-driver\skills\cua-driver` | `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe`, навык CUA; MCP-сервер `cua-driver` прописан в `opencode.json` с путём под текущий профиль |
 | Русская локализация | `%USERPROFILE%\.config\openchamber\ru-patch` | `ru-RU.js`, `ru-flavor.js`, `reapply.js`, `watch-ru.js`, `autostart.js`, команды установки/удаления; патч OpenChamber 2.10.1+ (проверено на 2.11.0: словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, карта локалей) и сторож автообновления в автозагрузке |
 | Локальные модели Ollama | `%USERPROFILE%\.config\opencode\ollama` | устанавливаются **только если Ollama обнаружена** на целевом профиле/ПК: `Modelfile.*`, лаунчеры, README, автозагрузка. Если Ollama не найдена, настройки локального ИИ (`providers.ollama`, агенты `local`/`free`/`worker`, `mode-switch`, команды `free`/`normal`) пропускаются |
