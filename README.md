@@ -1,10 +1,10 @@
 # OpenChamber Agent Setup
 
-Установщик `OpenChamber-Agent-Setup-1.2.9.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
+Установщик `OpenChamber-Agent-Setup-1.2.10.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
 
 ## Установка
 
-Скачайте `OpenChamber-Agent-Setup-1.2.9.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
+Скачайте `OpenChamber-Agent-Setup-1.2.10.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
 
 ## Что внутри установщика
 
@@ -18,6 +18,13 @@
 - **Подключение провайдеров по API**: диалог ввода ключей DeepSeek, xAI, OpenAI и отдельного необязательного **OpenAI Admin API-ключа** (для точного расхода OpenAI по данным кабинета). Ключи провайдеров проверяются HTTP-запросом к API и сохраняются в `opencode.db` (таблица `credential`, через встроенный `sqlite3.exe`) и в `opencode.json`; Admin-ключ сохраняется только локально в `~/.config/opencode/secrets/openai-admin-key` и не попадает в `opencode.json` и журнал. После подключения сразу применяется оптимизация моделей (DeepSeek V4.1 Flash 1214 с вариантами `high`/`max`/`low`/`none`, xAI Grok резерв, только OpenAI — `gpt-6-luna-flex`, мелкие задачи — локальная Ollama при наличии). Кнопка «Настроить позже» пропускает шаг.
 
 API-ключи не встраиваются в exe и не попадают в журнал. История чатов, память и веса моделей в установщик не входят. Существующие `opencode.json`, `extensions.json`, `settings.json`, `preferences.json` и `config.json` расширений объединяются с текущими; перед изменением создаются резервные копии в `%USERPROFILE%\.config\openchamber\agent-installer-backup\<дата-время>\`.
+
+## Изменения 1.2.10
+
+- Установщик теперь проверяет, запущена ли OpenChamber (`OpenChamber`, `OpenChamber Server`, `OpenChamber Extension`), и в графическом режиме просит полностью закрыть приложение до начала установки. Это устраняет случай, когда запущенная OpenChamber при выходе перезаписывает обновлённые `settings.json` / `preferences.json` / `extensions.json` старыми данными.
+- В конце установки выполняется самопроверка: наличие файлов `openai-usage` и `xai-usage`, записи в `extensions.json` (`paths`, `installedIds`, право `service`, отсутствие в `disabledGuests`), наличие `ext-openai-usage` и `ext-xai-usage` в `usageDropdownProviders` в `settings.json` и `preferences.json`. Если что-то не так — установщик покажет предупреждение.
+- Последний журнал установки сохраняется в `%USERPROFILE%\.config\openchamber\agent-installer-last.log`.
+- Включает все исправления 1.2.6–1.2.9.
 
 ## Изменения 1.2.9
 
@@ -83,7 +90,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 Пакет собирается из живых настроек текущего пользователя (`%USERPROFILE%\.config\opencode`, `%USERPROFILE%\.config\openchamber`, `%USERPROFILE%\.claude`, `%USERPROFILE%\.agents`, `%USERPROFILE%\.cua-driver`) и соседнего репозитория `openchamber-ru` (путь можно переопределить переменной `OPENCHAMBER_RU_DIR`). Также нужны установленный CUA Driver, `sqlite3.exe` в `PATH` и установленная OpenChamber для эталонных файлов русификации. При сборке выполняется проверка, что значения API-ключей не попали в пакет.
 
-Результат: `dist\OpenChamber-Agent-Setup-1.2.9.exe` и `dist\SHA256SUMS.txt`.
+Результат: `dist\OpenChamber-Agent-Setup-1.2.10.exe` и `dist\SHA256SUMS.txt`.
 
 ## Проверка
 

@@ -1,6 +1,6 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.9**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.10**.
 
 ## Что установлено
 

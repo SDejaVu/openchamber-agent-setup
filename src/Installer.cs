@@ -370,6 +370,21 @@ namespace OpenChamberAgentSetup
 
     public class InstallerEngine
     {
+        public static bool IsOpenChamberRunning()
+        {
+            string[] names = new string[] { "OpenChamber", "OpenChamber Server", "OpenChamber Extension" };
+            foreach (string name in names)
+            {
+                try
+                {
+                    Process[] processes = Process.GetProcessesByName(name);
+                    if (processes.Length > 0) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
         public static readonly string[] ComponentOrder = { "config", "skills", "themes", "extensions", "cua", "ru", "ollama" };
 
         private readonly InstallOptions options;
@@ -549,6 +564,7 @@ namespace OpenChamberAgentSetup
                 try { EnsureUsageExtensionProviders(); }
                 catch (Exception ex) { Warn("Не удалось обновить список провайдеров «Использование»: " + ex.Message); }
 
+                LogSetupDiagnostics();
                 CopyInstalledReadme();
                 Report(100, "Готово");
                 Log("");
@@ -2063,6 +2079,130 @@ namespace OpenChamberAgentSetup
             Log("Автозагрузка Ollama добавлена в Startup: Ollama (local LLM).vbs");
         }
 
+        private static Dictionary<string, object> TryParseObject(string path)
+        {
+            try { return File.Exists(path) ? Json.ParseObject(path) : null; }
+            catch { return null; }
+        }
+
+        private static List<object> GetListValue(Dictionary<string, object> obj, string key)
+        {
+            if (obj == null) return null;
+            object value;
+            if (!obj.TryGetValue(key, out value) || !IsListValue(value)) return null;
+            return AsList(value);
+        }
+
+        private void LogSetupDiagnostics()
+        {
+            List<string> problems = new List<string>();
+            string[] extIds = new string[] { "openai-usage", "xai-usage" };
+            bool extensionsSelected = options.Components.Contains("extensions");
+            if (extensionsSelected)
+            {
+                foreach (string id in extIds)
+                {
+                    string entry = Path.Combine(openchamberDir, "extensions", id, "service", "main.js");
+                    if (!File.Exists(entry)) problems.Add("нет файла расширения " + id + " (" + entry + ")");
+                }
+            }
+
+            string registryPath = Path.Combine(openchamberDir, "extensions.json");
+            Dictionary<string, object> registry = TryParseObject(registryPath);
+            if (registry == null && extensionsSelected) problems.Add("extensions.json отсутствует или повреждён");
+            if (registry != null)
+            {
+                List<object> paths = GetListValue(registry, "paths");
+                if (paths != null)
+                {
+                    foreach (string id in extIds)
+                    {
+                        bool found = false;
+                        foreach (object p in paths)
+                        {
+                            string s = p as string;
+                            if (s != null && LeafName(s).Equals(id, StringComparison.OrdinalIgnoreCase)) { found = true; break; }
+                        }
+                        if (!found) problems.Add("в extensions.json paths нет " + id);
+                    }
+                }
+                else problems.Add("в extensions.json нет массива paths");
+
+                object grantsObj;
+                Dictionary<string, object> grants = null;
+                if (registry.TryGetValue("capabilityGrants", out grantsObj)) grants = grantsObj as Dictionary<string, object>;
+                foreach (string id in extIds)
+                {
+                    object gObj;
+                    List<object> g = null;
+                    if (grants != null && grants.TryGetValue(id, out gObj)) g = AsList(gObj);
+                    bool hasService = false;
+                    if (g != null) foreach (object item in g) if (string.Equals(item as string, "service", StringComparison.OrdinalIgnoreCase)) { hasService = true; break; }
+                    if (!hasService) problems.Add("в extensions.json у " + id + " нет права service");
+                }
+
+                object disabledObj;
+                Dictionary<string, object> disabled = null;
+                if (registry.TryGetValue("disabledGuests", out disabledObj)) disabled = disabledObj as Dictionary<string, object>;
+                if (disabled != null)
+                {
+                    foreach (string id in extIds)
+                    {
+                        object v;
+                        if (disabled.TryGetValue(id, out v) && v is bool && (bool)v) problems.Add(id + " отключено в disabledGuests");
+                    }
+                }
+            }
+
+            string settingsPath = Path.Combine(openchamberDir, "settings.json");
+            Dictionary<string, object> settings = TryParseObject(settingsPath);
+            List<object> settingsList = GetListValue(settings, "usageDropdownProviders");
+            if (settingsList == null) problems.Add("в settings.json нет списка usageDropdownProviders");
+            else foreach (string id in new string[] { "ext-openai-usage", "ext-xai-usage" }) if (!ListHasString(settingsList, id)) problems.Add("в settings.json usageDropdownProviders нет " + id);
+
+            string prefsPath = Path.Combine(openchamberDir, "preferences.json");
+            Dictionary<string, object> prefs = TryParseObject(prefsPath);
+            List<object> prefsList = null;
+            if (prefs != null)
+            {
+                object fieldsObj;
+                Dictionary<string, object> fields = null;
+                if (prefs.TryGetValue("fields", out fieldsObj)) fields = fieldsObj as Dictionary<string, object>;
+                if (fields != null)
+                {
+                    object fieldObj;
+                    Dictionary<string, object> field = null;
+                    if (fields.TryGetValue("usageDropdownProviders", out fieldObj)) field = fieldObj as Dictionary<string, object>;
+                    if (field != null)
+                    {
+                        object valObj;
+                        if (field.TryGetValue("value", out valObj) && IsListValue(valObj)) prefsList = AsList(valObj);
+                    }
+                }
+            }
+            if (prefsList == null) problems.Add("в preferences.json нет поля usageDropdownProviders.value");
+            else foreach (string id in new string[] { "ext-openai-usage", "ext-xai-usage" }) if (!ListHasString(prefsList, id)) problems.Add("в preferences.json usageDropdownProviders нет " + id);
+
+            if (problems.Count > 0)
+            {
+                Warn("Проверка установки: " + string.Join("; ", problems.ToArray()));
+            }
+            else
+            {
+                Log("[OK] Проверка установки: OpenAI · расход и xAI · баланс зарегистрированы, включены и выбраны в разделе «Использование».");
+            }
+        }
+
+        private static bool ListHasString(List<object> list, string value)
+        {
+            foreach (object item in list)
+            {
+                string s = item as string;
+                if (s != null && string.Equals(s, value, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
         private void CopyInstalledReadme()
         {
             string src = Path.Combine(payloadDir, "README-AGENT-SETUP.md");
@@ -2168,7 +2308,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.9";
+            badge.Text = "v1.2.10";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
@@ -2435,6 +2575,13 @@ namespace OpenChamberAgentSetup
                     "OpenChamber Agent Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes) return;
             }
+            while (InstallerEngine.IsOpenChamberRunning())
+            {
+                DialogResult closeAnswer = MessageBox.Show(this,
+                    "OpenChamber сейчас запущена.\n\nЧтобы расширения «OpenAI · расход» и «xAI · баланс» и список провайдеров применились, полностью закройте OpenChamber (окно, значок в трее и фоновый OpenChamber Server) и нажмите «Повторить».\n\nЕсли OpenChamber останется запущенной, она может перезаписать новые настройки старыми при выходе.",
+                    "OpenChamber Agent Setup", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning);
+                if (closeAnswer != DialogResult.Retry) return;
+            }
             opts.MockApiBase = cli.MockApiBase;
             opts.SkipApi = cli.SkipApi;
             if (!opts.SkipApi)
@@ -2504,6 +2651,13 @@ namespace OpenChamberAgentSetup
                 MessageBox.Show(this, "Установка прервана:\n" + fatal.Message, "OpenChamber Agent Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
+            try
+            {
+                string logDir = Path.Combine(RootDir, ".config", "openchamber");
+                Directory.CreateDirectory(logDir);
+                File.WriteAllText(Path.Combine(logDir, "agent-installer-last.log"), logBox.Text, new UTF8Encoding(false));
+            }
+            catch { }
             if (result.Errors.Count > 0)
             {
                 statusLabel.Text = "Завершено с ошибками — подробности в журнале";
