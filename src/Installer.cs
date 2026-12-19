@@ -30,6 +30,7 @@ namespace OpenChamberAgentSetup
         public bool SkipApi;
         public HashSet<string> Components = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> ProviderKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public string OpenAIAdminKey;
     }
 
     public class InstallResult
@@ -485,7 +486,8 @@ namespace OpenChamberAgentSetup
                     return result;
                 }
 
-                int totalSteps = selected.Count + ((options.ProviderKeys != null && options.ProviderKeys.Count > 0) ? 1 : 0);
+                bool hasProviderStep = (options.ProviderKeys != null && options.ProviderKeys.Count > 0) || !string.IsNullOrEmpty((options.OpenAIAdminKey ?? "").Trim());
+                int totalSteps = selected.Count + (hasProviderStep ? 1 : 0);
                 if (totalSteps < 1) totalSteps = 1;
                 int done = 0;
                 foreach (string component in selected)
@@ -521,7 +523,7 @@ namespace OpenChamberAgentSetup
                 try
                 {
                     ConnectProviders();
-                    if (options.ProviderKeys != null && options.ProviderKeys.Count > 0)
+                    if ((options.ProviderKeys != null && options.ProviderKeys.Count > 0) || !string.IsNullOrEmpty((options.OpenAIAdminKey ?? "").Trim()))
                     {
                         result.Installed.Add("Провайдеры и оптимизация моделей");
                     }
@@ -935,7 +937,13 @@ namespace OpenChamberAgentSetup
                 object scopeObj;
                 if (entry.TryGetValue("scope", out scopeObj)) scopes[name] = Json.Clone(scopeObj);
                 object disabledObj;
-                if (entry.TryGetValue("disabledGuest", out disabledObj) && disabledObj is bool) disabled[name] = disabledObj;
+                if (entry.TryGetValue("disabledGuest", out disabledObj) && disabledObj is bool)
+                {
+                    // OpenChamber validates disabledGuests as a map of guest id -> literal true;
+                    // false entries make the whole extensions store invalid.
+                    if ((bool)disabledObj) disabled[name] = true;
+                    else disabled.Remove(name);
+                }
 
                 object currentId;
                 if (!storageIds.TryGetValue(name, out currentId) || currentId == null || (currentId as string) == "")
@@ -945,6 +953,16 @@ namespace OpenChamberAgentSetup
                 }
                 Log("Расширение " + name + " → " + dst);
             }
+
+            // Clean legacy false entries written by older installer versions:
+            // disabledGuests schema accepts only literal true values.
+            List<string> invalidDisabled = new List<string>();
+            foreach (KeyValuePair<string, object> pair in disabled)
+            {
+                if (!(pair.Value is bool) || !(bool)pair.Value) invalidDisabled.Add(pair.Key);
+            }
+            foreach (string key in invalidDisabled) disabled.Remove(key);
+            if (invalidDisabled.Count > 0) Log("Очищены некорректные записи disabledGuests: " + string.Join(", ", invalidDisabled.ToArray()));
 
             registry["paths"] = paths.ToArray();
             if (registryExisted) BackupFile(registryPath, "openchamber/extensions.json");
@@ -1676,9 +1694,24 @@ namespace OpenChamberAgentSetup
             }
         }
 
+        private void SaveOpenAIAdminKey(string key)
+        {
+            string secretsDir = Path.Combine(opencodeDir, "secrets");
+            string path = Path.Combine(secretsDir, "openai-admin-key");
+            Directory.CreateDirectory(secretsDir);
+            if (File.Exists(path)) BackupFile(path, "opencode/secrets/openai-admin-key");
+            File.WriteAllText(path, key, new UTF8Encoding(false));
+            if (!key.StartsWith("sk-admin-", StringComparison.OrdinalIgnoreCase))
+            {
+                Warn("OpenAI Admin-ключ не начинается с sk-admin- — для /v1/organization/costs нужен Admin API key; если ключ не подойдёт, расширение будет считать расход по локальной базе OpenCode.");
+            }
+            Log("[OK] OpenAI Admin API-ключ сохранён для учёта расхода: " + path);
+        }
+
         private void ConnectProviders()
         {
-            if (options.ProviderKeys == null || options.ProviderKeys.Count == 0)
+            string adminKey = (options.OpenAIAdminKey ?? "").Trim();
+            if ((options.ProviderKeys == null || options.ProviderKeys.Count == 0) && adminKey.Length == 0)
             {
                 Log("[=] Шаг подключения провайдеров пропущен — «Настроить позже».");
                 return;
@@ -1708,6 +1741,18 @@ namespace OpenChamberAgentSetup
                 {
                     result.Errors.Add("Провайдер " + spec.Name + ": " + ex.Message);
                     Log("[ОШИБКА] " + spec.Name + ": " + ex.Message);
+                }
+            }
+            if (adminKey.Length > 0)
+            {
+                try
+                {
+                    SaveOpenAIAdminKey(adminKey);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("OpenAI Admin API: " + ex.Message);
+                    Log("[ОШИБКА] OpenAI Admin API: " + ex.Message);
                 }
             }
             if (confirmed.Count > 0) OptimizeModels(confirmed);
@@ -2001,7 +2046,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.4";
+            badge.Text = "v1.2.5";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
@@ -2276,6 +2321,7 @@ namespace OpenChamberAgentSetup
                 {
                     if (providerForm.ShowDialog(this) != DialogResult.OK) return;
                     opts.ProviderKeys = providerForm.ResultKeys;
+                    opts.OpenAIAdminKey = providerForm.ResultAdminKey;
                 }
             }
 
@@ -2386,7 +2432,10 @@ namespace OpenChamberAgentSetup
         private CheckBox showKeys;
         private Button connectButton;
         private Button laterButton;
+        private TextBox adminBox;
+        private Label adminStatus;
         public Dictionary<string, string> ResultKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public string ResultAdminKey = "";
 
         public ProviderSetupForm(InstallOptions opts)
         {
@@ -2397,7 +2446,7 @@ namespace OpenChamberAgentSetup
         private void BuildUi()
         {
             Text = "Подключение провайдеров по API";
-            ClientSize = new Size(840, 604);
+            ClientSize = new Size(840, 690);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -2432,10 +2481,10 @@ namespace OpenChamberAgentSetup
             Label info = new Label();
             info.AutoSize = false;
             info.Location = new Point(26, 88);
-            info.Size = new Size(790, 40);
+            info.Size = new Size(790, 46);
             info.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point);
             info.ForeColor = Muted;
-            info.Text = "Введите API-ключи. Пустые поля пропускаются, уже подключённые провайдеры можно оставить пустыми. Ключ сразу проверяется запросом к API, а после подключения применяется оптимизация для минимального расхода средств.";
+            info.Text = "Введите API-ключи. Пустые поля пропускаются, уже подключённые провайдеры можно оставить пустыми. Ключ сразу проверяется запросом к API, а после подключения применяется оптимизация для минимального расхода средств. OpenAI Admin-ключ ниже нужен только для показа расхода по данным кабинета и необязателен.";
             Controls.Add(info);
 
             int y = 138;
@@ -2445,31 +2494,73 @@ namespace OpenChamberAgentSetup
                 y += 88;
             }
 
+            Label adminLabel = new Label();
+            adminLabel.AutoSize = true;
+            adminLabel.Text = "OpenAI Admin API-ключ (необязательно) — для учёта расхода OpenAI";
+            adminLabel.Font = new Font("Segoe UI", 9.25f, FontStyle.Bold, GraphicsUnit.Point);
+            adminLabel.ForeColor = Ink;
+            adminLabel.Location = new Point(26, 404);
+            Controls.Add(adminLabel);
+
+            Label adminHint = new Label();
+            adminHint.AutoSize = true;
+            adminHint.Text = "— sk-admin-… · право api.usage.read · хранится в ~/.config/opencode/secrets/openai-admin-key";
+            adminHint.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
+            adminHint.ForeColor = Muted;
+            adminHint.Location = new Point(26, 426);
+            Controls.Add(adminHint);
+
+            adminBox = new TextBox();
+            adminBox.Location = new Point(26, 448);
+            adminBox.Size = new Size(440, 27);
+            adminBox.BackColor = Color.White;
+            adminBox.ForeColor = Ink;
+            adminBox.BorderStyle = BorderStyle.FixedSingle;
+            adminBox.UseSystemPasswordChar = true;
+            Controls.Add(adminBox);
+
+            adminStatus = new Label();
+            adminStatus.AutoSize = false;
+            adminStatus.Location = new Point(26, 479);
+            adminStatus.Size = new Size(790, 20);
+            adminStatus.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
+            adminStatus.ForeColor = Muted;
+            adminStatus.Text = "Не указан — расход OpenChamber будет считаться по локальной базе OpenCode";
+            Controls.Add(adminStatus);
+            adminBox.TextChanged += delegate
+            {
+                adminStatus.ForeColor = Muted;
+                adminStatus.Text = adminBox.Text.Trim().Length == 0
+                    ? "Не указан — расход OpenChamber будет считаться по локальной базе OpenCode"
+                    : "Будет сохранён локально; расход OpenAI появится по данным кабинета (Admin API)";
+            };
+
             showKeys = new CheckBox();
             showKeys.Text = "Показать введённые ключи";
             showKeys.AutoSize = true;
-            showKeys.Location = new Point(26, 410);
+            showKeys.Location = new Point(26, 510);
             showKeys.BackColor = Bg;
             showKeys.ForeColor = Ink;
             showKeys.FlatStyle = FlatStyle.System;
             showKeys.CheckedChanged += delegate
             {
                 foreach (ProviderRow row in rows) row.Box.UseSystemPasswordChar = !showKeys.Checked;
+                adminBox.UseSystemPasswordChar = !showKeys.Checked;
             };
             Controls.Add(showKeys);
 
             Label optNote = new Label();
             optNote.AutoSize = false;
-            optNote.Location = new Point(26, 440);
-            optNote.Size = new Size(790, 46);
+            optNote.Location = new Point(26, 538);
+            optNote.Size = new Size(790, 64);
             optNote.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point);
             optNote.ForeColor = Muted;
-            optNote.Text = "Оптимизация после подключения: DeepSeek Flash — основная работа; DeepSeek Pro — только ревью, архитектура и безопасность; xAI Grok — резерв; если подключён только OpenAI — самые дешёвые модели GPT. Мелкие задачи — локальная Ollama, если она установлена, иначе самый дешёвый из подключённых провайдеров.";
+            optNote.Text = "Оптимизация после подключения: DeepSeek Flash 1214 — основная работа (build/plan/general/normal/reviewer — high, architect/security — max, простые агенты — low, docs/compaction/summary — none); DeepSeek Pro по умолчанию не используется; xAI Grok — резерв; если подключён только OpenAI — gpt-6-luna-flex. Мелкие задачи — локальная Ollama, если она установлена, иначе самый дешёвый из подключённых провайдеров.";
             Controls.Add(optNote);
 
             laterButton = new Button();
             laterButton.Text = "Настроить позже";
-            laterButton.Location = new Point(472, 530);
+            laterButton.Location = new Point(472, 622);
             laterButton.Size = new Size(142, 38);
             laterButton.FlatStyle = FlatStyle.Flat;
             laterButton.FlatAppearance.BorderColor = Border;
@@ -2478,6 +2569,7 @@ namespace OpenChamberAgentSetup
             laterButton.Click += delegate
             {
                 ResultKeys.Clear();
+                ResultAdminKey = "";
                 DialogResult = DialogResult.OK;
                 Close();
             };
@@ -2485,7 +2577,7 @@ namespace OpenChamberAgentSetup
 
             connectButton = new Button();
             connectButton.Text = "Подключить и установить";
-            connectButton.Location = new Point(624, 530);
+            connectButton.Location = new Point(624, 622);
             connectButton.Size = new Size(192, 38);
             connectButton.FlatStyle = FlatStyle.Flat;
             connectButton.FlatAppearance.BorderSize = 0;
@@ -2665,6 +2757,7 @@ namespace OpenChamberAgentSetup
                 string key = row.Box.Text.Trim();
                 if (key.Length > 0) ResultKeys[row.Spec.Id] = key;
             }
+            ResultAdminKey = adminBox.Text.Trim();
             DialogResult = DialogResult.OK;
             Close();
         }
@@ -2735,6 +2828,10 @@ namespace OpenChamberAgentSetup
                 else if (arg.StartsWith("/openai=", StringComparison.OrdinalIgnoreCase))
                 {
                     opts.ProviderKeys["openai"] = arg.Substring("/openai=".Length).Trim().Trim('"');
+                }
+                else if (arg.StartsWith("/openai-admin=", StringComparison.OrdinalIgnoreCase))
+                {
+                    opts.OpenAIAdminKey = arg.Substring("/openai-admin=".Length).Trim().Trim('"');
                 }
                 else if (arg.StartsWith("/mock-api=", StringComparison.OrdinalIgnoreCase))
                 {

@@ -12,7 +12,7 @@ $ClaudeDir = Join-Path $HomeDir '.claude'
 $AgentsDir = Join-Path $HomeDir '.agents'
 $RuProject = if ($env:OPENCHAMBER_RU_DIR) { $env:OPENCHAMBER_RU_DIR } else { Join-Path (Split-Path $Project -Parent) 'openchamber-ru' }
 
-$Version = '1.2.4'
+$Version = '1.2.5'
 $Dist = Join-Path $Project 'dist'
 $Build = Join-Path $Project 'build'
 $Payload = Join-Path $Build 'payload'
@@ -127,14 +127,25 @@ Copy-FilesNoBak (Join-Path $OpenCodeDir 'scripts') (Join-Path $cfgOut 'scripts')
 
 $liveCfg = Get-Content -LiteralPath (Join-Path $OpenCodeDir 'opencode.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $secretValues = New-Object System.Collections.Generic.List[string]
-if ($liveCfg.provider -and $liveCfg.provider.deepseek -and $liveCfg.provider.deepseek.options -and $liveCfg.provider.deepseek.options.apiKey) {
-    $v = [string]$liveCfg.provider.deepseek.options.apiKey
-    if ($v.Length -ge 8 -and $v -ne 'ollama-local') { $secretValues.Add($v) }
+if ($liveCfg.provider) {
+    foreach ($p in @($liveCfg.provider.PSObject.Properties)) {
+        if ($p.Value -and $p.Value.options -and $p.Value.options.apiKey) {
+            $v = [string]$p.Value.options.apiKey
+            if ($v.Length -ge 8 -and $v -ne 'ollama-local' -and -not $v.StartsWith('{env:') -and -not $v.StartsWith('__PRESERVE__')) { $secretValues.Add($v) }
+        }
+    }
 }
 if ($liveCfg.mcp -and $liveCfg.mcp.servers -and $liveCfg.mcp.servers.sgai -and $liveCfg.mcp.servers.sgai.headers) {
     $v = [string]$liveCfg.mcp.servers.sgai.headers.'X-API-Key'
     if ($v.Length -ge 8) { $secretValues.Add($v) }
 }
+# OpenAI Admin API key is stored outside payload/config and must never leak into the installer.
+$adminKeyFile = Join-Path $OpenCodeDir 'secrets\openai-admin-key'
+if (Test-Path -LiteralPath $adminKeyFile) {
+    $v = ([System.IO.File]::ReadAllText($adminKeyFile, [System.Text.Encoding]::UTF8)).Trim()
+    if ($v.Length -ge 8) { $secretValues.Add($v) }
+}
+if ($env:OPENAI_ADMIN_KEY -and $env:OPENAI_ADMIN_KEY.Trim().Length -ge 8) { $secretValues.Add($env:OPENAI_ADMIN_KEY.Trim()) }
 # MCP servers contain machine-specific paths and secrets; on merge an existing mcp block is preserved as-is.
 if ($liveCfg.PSObject.Properties.Name -contains 'mcp') { $liveCfg.PSObject.Properties.Remove('mcp') }
 Protect-Secrets $liveCfg ''

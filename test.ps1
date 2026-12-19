@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.4. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.5. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.4.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.5.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -220,9 +220,15 @@ Assert-NoFile (Join-Path $och 'extensions\openai-usage\node_modules') 'node_modu
 $ext = (Read-Utf8 (Join-Path $och 'extensions.json')) | ConvertFrom-Json
 Assert-True ($ext.paths.Count -eq 5) 'five extension paths registered'
 $openaiPkg = (Read-Utf8 (Join-Path $och 'extensions\openai-usage\package.json')) | ConvertFrom-Json
-Assert-True ($openaiPkg.version -eq '0.1.1') 'openai-usage extension version 0.1.1 packaged'
+Assert-True ($openaiPkg.version -eq '0.2.0') 'openai-usage extension version 0.2.0 packaged'
 Assert-True ($null -eq $openaiPkg.openchamber.contributes.statusSection) 'openai-usage has no duplicate statusSection'
 Assert-True ($null -ne $openaiPkg.openchamber.contributes.quota) 'openai-usage still provides native quota card'
+$openaiSvc = Read-Utf8 (Join-Path $och 'extensions\openai-usage\service\main.ts')
+Assert-True ($openaiSvc.Contains('/v1/organization/costs') -and $openaiSvc.Contains('openai-admin-key')) 'openai-usage 0.2.0 packages Admin API spend with secret-file lookup'
+Assert-True ((Read-Utf8 (Join-Path $och 'extensions\openai-usage\service\main.js')).Contains('organization/costs')) 'openai-usage built service bundle includes Admin API code'
+Assert-True (-not ($ext.disabledGuests.PSObject.Properties.Name -contains 'files-nav') -and -not ($ext.disabledGuests.PSObject.Properties.Name -contains 'openai-usage') -and -not ($ext.disabledGuests.PSObject.Properties.Name -contains 'xai-usage')) 'fresh extensions.json does not list enabled guests as disabled'
+foreach ($p in @($ext.disabledGuests.PSObject.Properties)) { Assert-True ($p.Value -eq $true) ("disabledGuests value is literal true: " + $p.Name) }
+Assert-NoFile (Join-Path $fresh '.config\opencode\secrets\openai-admin-key') 'fresh install does not create admin key file'
 foreach ($p in $ext.paths) { Assert-True ($p.StartsWith($och, [StringComparison]::OrdinalIgnoreCase)) ('extension path absolute under target: ' + $p) }
 
 # Russian localization 2.10.1+
@@ -274,7 +280,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.4')) 'installed README mentions version 1.2.4'
+Assert-True ($setupReadme.Contains('1.2.5')) 'installed README mentions version 1.2.5'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -364,6 +370,8 @@ Assert-True ($filesNavPaths.Count -eq 1) 'old files-nav path replaced, not dupli
 Assert-True ($eext.paths.Count -eq 6) 'other-ext path preserved + 5 new'
 Assert-True ($eext.storageIds.'files-nav' -eq 'existing-storage-id-1234') 'existing extension storage id preserved'
 Assert-True ($eext.capabilityGrants.'other-ext' -contains 'service') 'other extension grants preserved'
+Assert-True (-not ($eext.disabledGuests.PSObject.Properties.Name -contains 'files-nav')) 'legacy false disabledGuests entry removed'
+foreach ($p in @($eext.disabledGuests.PSObject.Properties)) { Assert-True ($p.Value -eq $true) ("merged disabledGuests value is literal true: " + $p.Name) }
 $eset = (Read-Utf8 (Join-Path $eoch 'settings.json')) | ConvertFrom-Json
 Assert-True ($eset.customSetting -eq 'keep' -and $eset.lightThemeId -eq 'claude-light' -and $eset.darkThemeId -eq 'claude-dark') 'settings merged and theme updated'
 $eprefs = (Read-Utf8 (Join-Path $eoch 'preferences.json')) | ConvertFrom-Json
@@ -491,11 +499,18 @@ try {
     Invoke-Sql $ppDb "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES ('old-ds','deepseek','Old DeepSeek','{""type"":""key"",""key"":""old-ds-key""}',NULL,NULL,1,1,1);"
     Invoke-Sql $ppDb "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES ('old-xai','xai','Old xAI','{""type"":""key"",""key"":""old-xai-key""}',NULL,NULL,1,1,1);"
     $ppLog = Join-Path $Base 'provider-all.log'
-    $code = Invoke-Setup $pp $ppApp $ppLog 'config,ollama' @('/mock-api=' + $mockBase, '/deepseek=sk-test-deepseek', '/xai=xai-test-xai', '/openai=sk-test-openai')
+    $adminKey = 'sk-admin-test-1234567890'
+    $code = Invoke-Setup $pp $ppApp $ppLog 'config,ollama' @('/mock-api=' + $mockBase, '/deepseek=sk-test-deepseek', '/xai=xai-test-xai', '/openai=sk-test-openai', '/openai-admin=' + $adminKey)
     Assert-True ($code -eq 0) "provider all exit code 0 (got $code)"
     $ppLogText = Read-Utf8 $ppLog
     Assert-True ($ppLogText -notmatch '\[!\]') 'provider all has no warnings'
     Assert-True ($ppLogText.Contains('HTTP 200')) 'provider API validation logged HTTP 200'
+    Assert-True (-not $ppLogText.Contains($adminKey) -and -not $ppLogText.Contains('sk-test-deepseek')) 'provider keys and Admin key are not written to installer log'
+    $adminKeyPath = Join-Path $pp '.config\opencode\secrets\openai-admin-key'
+    Assert-File $adminKeyPath 'OpenAI Admin API key file saved'
+    Assert-True ((Read-Utf8 $adminKeyPath) -eq $adminKey) 'OpenAI Admin API key file contains the entered key'
+    Assert-True ($ppLogText.Contains('OpenAI Admin API') -and $ppLogText.Contains('openai-admin-key')) 'OpenAI Admin API key save logged without value'
+    Assert-True (-not ((Read-Utf8 (Join-Path $pp '.config\opencode\opencode.json')).Contains($adminKey))) 'OpenAI Admin key is not stored in opencode.json'
     $rows = @(Get-CredRows $ppDb)
     Assert-True ($rows.Count -eq 5) 'provider all: 2 old rows kept + 3 new credentials'
     foreach ($spec in @(@('deepseek', 'sk-test-deepseek'), @('xai', 'xai-test-xai'), @('openai', 'sk-test-openai'))) {
@@ -571,6 +586,18 @@ try {
     Assert-True ($pbRows.Count -eq 0) 'invalid key: no credential stored'
     $bcfg = (Read-Utf8 (Join-Path $pb '.config\opencode\opencode.json')) | ConvertFrom-Json
     Assert-True ($bcfg.provider.deepseek.options.apiKey -eq '') 'invalid key: opencode.json key stays empty'
+
+    # 4d. Admin key only: saved even when no inference provider key was entered.
+    $pa = Join-Path $Base 'provider-admin-only'
+    $paApp = Join-Path $Base 'provider-admin-only-app'
+    $null = New-FakeApp $paApp
+    $paLog = Join-Path $Base 'provider-admin-only.log'
+    $code = Invoke-Setup $pa $paApp $paLog 'config' @('/openai-admin=' + $adminKey)
+    Assert-True ($code -eq 0) "admin-only exit code 0 (got $code)"
+    $paKeyPath = Join-Path $pa '.config\opencode\secrets\openai-admin-key'
+    Assert-File $paKeyPath 'admin-only: OpenAI Admin API key file saved'
+    Assert-True ((Read-Utf8 $paKeyPath) -eq $adminKey) 'admin-only: key content matches'
+    Assert-True (-not (Read-Utf8 $paLog).Contains($adminKey)) 'admin-only: key not written to log'
 }
 finally {
     if ($mockProc -and -not $mockProc.HasExited) { Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue }

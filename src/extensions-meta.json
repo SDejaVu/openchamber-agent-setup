@@ -12,7 +12,6 @@
       "url": "https://github.com/PylotLight/openchamber-files-ext.git",
       "grants": ["files", "filesystem"],
       "scope": { "filesystem": ["~/**"] },
-      "disabledGuest": false,
       "storageId": "0d1d64de-d815-409f-aac9-1f07512a4e21"
     },
     "deepseek-usage": {
@@ -38,7 +37,6 @@
           "quota": { "providers": ["openai"] }
         }
       },
-      "disabledGuest": false,
       "storageId": "ef9f1155-94b8-4c46-ba6f-abbe01d98ce2"
     },
     "xai-usage": {
@@ -50,7 +48,6 @@
           "quota": { "providers": ["xai"] }
         }
       },
-      "disabledGuest": false,
       "storageId": "f1ddb1c8-e626-4636-80df-23f964630960"
     },
     "openchamber-nvitop": {
