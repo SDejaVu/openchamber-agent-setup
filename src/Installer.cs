@@ -546,6 +546,9 @@ namespace OpenChamberAgentSetup
                 done++;
                 Report(8 + (int)(92.0 * done / totalSteps), "");
 
+                try { EnsureUsageExtensionProviders(); }
+                catch (Exception ex) { Warn("Не удалось обновить список провайдеров «Использование»: " + ex.Message); }
+
                 CopyInstalledReadme();
                 Report(100, "Готово");
                 Log("");
@@ -896,6 +899,7 @@ namespace OpenChamberAgentSetup
             Dictionary<string, object> grants = GetOrCreateDict(registry, "capabilityGrants");
             Dictionary<string, object> scopes = GetOrCreateDict(registry, "capabilityScopes");
             Dictionary<string, object> disabled = GetOrCreateDict(registry, "disabledGuests");
+            Dictionary<string, object> installedIds = GetOrCreateDict(registry, "installedIds");
             Dictionary<string, object> storageIds = GetOrCreateDict(registry, "storageIds");
 
             int installed = 0;
@@ -947,13 +951,11 @@ namespace OpenChamberAgentSetup
                 object scopeObj;
                 if (entry.TryGetValue("scope", out scopeObj)) scopes[name] = Json.Clone(scopeObj);
                 object disabledObj;
-                if (entry.TryGetValue("disabledGuest", out disabledObj) && disabledObj is bool)
-                {
-                    // OpenChamber validates disabledGuests as a map of guest id -> literal true;
-                    // false entries make the whole extensions store invalid.
-                    if ((bool)disabledObj) disabled[name] = true;
-                    else disabled.Remove(name);
-                }
+                if (entry.TryGetValue("disabledGuest", out disabledObj) && disabledObj is bool && (bool)disabledObj) disabled[name] = true;
+                else disabled.Remove(name);
+
+                RemoveKeysByLeaf(installedIds, name);
+                installedIds[dst] = name;
 
                 object currentId;
                 if (!storageIds.TryGetValue(name, out currentId) || currentId == null || (currentId as string) == "")
@@ -978,7 +980,6 @@ namespace OpenChamberAgentSetup
             if (registryExisted) BackupFile(registryPath, "openchamber/extensions.json");
             Json.SaveObject(registryPath, registry);
             Log("Зарегистрировано расширений: " + installed + " в extensions.json");
-            EnsureUsageExtensionProviders();
         }
 
         private static bool IsListValue(object value)
@@ -1002,6 +1003,15 @@ namespace OpenChamberAgentSetup
             return changed;
         }
 
+        private static readonly string[] DefaultUsageProviders = new string[]
+        {
+            "claude", "cline-pass", "codex", "cursor", "github-copilot", "google", "antigravity",
+            "kimi-for-coding", "nano-gpt", "openrouter", "zai-coding-plan", "zhipuai-coding-plan",
+            "minimax-cn-coding-plan", "minimax-coding-plan", "ollama-cloud", "wafer", "opencode-go",
+            "opencode", "deepinfra", "exe-dev", "hyper", "neuralwatt", "kilo", "zenmux", "mistral",
+            "deepseek", "xai", "ext-openai-usage", "ext-xai-usage"
+        };
+
         // OpenChamber keeps a saved list of providers shown in the "Usage" section.
         // Existing profiles may have a list from before ext-openai-usage / ext-xai-usage
         // existed, which hides the usage extensions even when they are installed and running.
@@ -1009,51 +1019,76 @@ namespace OpenChamberAgentSetup
         {
             string[] ids = new string[] { "ext-openai-usage", "ext-xai-usage" };
             string settingsPath = Path.Combine(openchamberDir, "settings.json");
-            if (File.Exists(settingsPath))
+            bool settingsExisted = File.Exists(settingsPath);
+            Dictionary<string, object> settings = settingsExisted ? Json.ParseObject(settingsPath) : new Dictionary<string, object>();
+            object listObj;
+            bool settingsChanged = false;
+            if (settings.TryGetValue("usageDropdownProviders", out listObj) && IsListValue(listObj))
             {
-                Dictionary<string, object> settings = Json.ParseObject(settingsPath);
-                object listObj;
-                if (settings.TryGetValue("usageDropdownProviders", out listObj) && IsListValue(listObj))
+                List<object> list = AsList(listObj);
+                if (EnsureListContainsAny(list, ids))
                 {
-                    List<object> list = AsList(listObj);
-                    if (EnsureListContainsAny(list, ids))
-                    {
-                        BackupFile(settingsPath, "openchamber/settings.json");
-                        settings["usageDropdownProviders"] = list.ToArray();
-                        Json.SaveObject(settingsPath, settings);
-                        Log("[OK] В список провайдеров «Использование» добавлены расширения OpenAI · расход и xAI · баланс");
-                    }
+                    settings["usageDropdownProviders"] = list.ToArray();
+                    settingsChanged = true;
                 }
             }
-            string prefsPath = Path.Combine(openchamberDir, "preferences.json");
-            if (File.Exists(prefsPath))
+            else
             {
-                Dictionary<string, object> prefs = Json.ParseObject(prefsPath);
-                object fieldsObj;
-                Dictionary<string, object> fields = null;
-                if (prefs.TryGetValue("fields", out fieldsObj)) fields = fieldsObj as Dictionary<string, object>;
-                if (fields != null)
+                settings["usageDropdownProviders"] = DefaultUsageProviders;
+                settingsChanged = true;
+            }
+            if (settingsChanged)
+            {
+                Directory.CreateDirectory(openchamberDir);
+                if (settingsExisted) BackupFile(settingsPath, "openchamber/settings.json");
+                Json.SaveObject(settingsPath, settings);
+                Log("[OK] Список провайдеров «Использование» обновлён в settings.json");
+            }
+
+            string prefsPath = Path.Combine(openchamberDir, "preferences.json");
+            bool prefsExisted = File.Exists(prefsPath);
+            Dictionary<string, object> prefs = prefsExisted ? Json.ParseObject(prefsPath) : new Dictionary<string, object>();
+            if (!prefs.ContainsKey("version")) prefs["version"] = 1;
+            Dictionary<string, object> fields = GetOrCreateDict(prefs, "fields");
+            long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            object fieldObj;
+            Dictionary<string, object> field = null;
+            if (fields.TryGetValue("usageDropdownProviders", out fieldObj)) field = fieldObj as Dictionary<string, object>;
+            bool prefsChanged = false;
+            if (field == null)
+            {
+                field = new Dictionary<string, object>();
+                field["updatedAt"] = nowMs;
+                field["value"] = DefaultUsageProviders;
+                fields["usageDropdownProviders"] = field;
+                prefsChanged = true;
+            }
+            else
+            {
+                object valObj;
+                if (field.TryGetValue("value", out valObj) && IsListValue(valObj))
                 {
-                    object fieldObj;
-                    Dictionary<string, object> field = null;
-                    if (fields.TryGetValue("usageDropdownProviders", out fieldObj)) field = fieldObj as Dictionary<string, object>;
-                    if (field != null)
+                    List<object> list = AsList(valObj);
+                    if (EnsureListContainsAny(list, ids))
                     {
-                        object valObj;
-                        if (field.TryGetValue("value", out valObj) && IsListValue(valObj))
-                        {
-                            List<object> list = AsList(valObj);
-                            if (EnsureListContainsAny(list, ids))
-                            {
-                                BackupFile(prefsPath, "openchamber/preferences.json");
-                                field["value"] = list.ToArray();
-                                field["updatedAt"] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
-                                Json.SaveObject(prefsPath, prefs);
-                                Log("[OK] Список провайдеров «Использование» обновлён в preferences.json");
-                            }
-                        }
+                        field["value"] = list.ToArray();
+                        field["updatedAt"] = nowMs;
+                        prefsChanged = true;
                     }
                 }
+                else
+                {
+                    field["value"] = DefaultUsageProviders;
+                    field["updatedAt"] = nowMs;
+                    prefsChanged = true;
+                }
+            }
+            if (prefsChanged)
+            {
+                Directory.CreateDirectory(openchamberDir);
+                if (prefsExisted) BackupFile(prefsPath, "openchamber/preferences.json");
+                Json.SaveObject(prefsPath, prefs);
+                Log("[OK] Список провайдеров «Использование» обновлён в preferences.json");
             }
         }
 
@@ -2133,7 +2168,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.8";
+            badge.Text = "v1.2.9";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

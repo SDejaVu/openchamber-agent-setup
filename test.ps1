@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.8. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.9. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.8.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.9.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -210,8 +210,10 @@ Assert-File (Join-Path $och 'themes\claude-dark.json') 'claude-dark theme instal
 Assert-File (Join-Path $och 'themes\claude-light.json') 'claude-light theme installed'
 $settings = (Read-Utf8 (Join-Path $och 'settings.json')) | ConvertFrom-Json
 Assert-True ($settings.lightThemeId -eq 'claude-light' -and $settings.darkThemeId -eq 'claude-dark') 'theme ids in settings.json'
+Assert-True (($settings.usageDropdownProviders -contains 'deepseek') -and ($settings.usageDropdownProviders -contains 'xai') -and ($settings.usageDropdownProviders -contains 'ext-openai-usage') -and ($settings.usageDropdownProviders -contains 'ext-xai-usage')) 'fresh settings include built-in and extension usage providers'
 $prefs = (Read-Utf8 (Join-Path $och 'preferences.json')) | ConvertFrom-Json
 Assert-True ($prefs.fields.lightThemeId.value -eq 'claude-light' -and $prefs.fields.darkThemeId.value -eq 'claude-dark') 'theme ids in preferences.json'
+Assert-True (($prefs.fields.usageDropdownProviders.value -contains 'ext-openai-usage') -and ($prefs.fields.usageDropdownProviders.value -contains 'ext-xai-usage')) 'fresh preferences include extension usage providers'
 foreach ($ext in @('files-nav', 'deepseek-usage', 'openai-usage', 'xai-usage', 'openchamber-nvitop')) {
     Assert-True (Test-Path -LiteralPath (Join-Path $och ("extensions\{0}" -f $ext))) ("extension $ext installed")
 }
@@ -219,6 +221,7 @@ Assert-File (Join-Path $och 'extensions\files-nav\panel\main.js') 'files-nav bui
 Assert-NoFile (Join-Path $och 'extensions\openai-usage\node_modules') 'node_modules excluded from extensions'
 $ext = (Read-Utf8 (Join-Path $och 'extensions.json')) | ConvertFrom-Json
 Assert-True ($ext.paths.Count -eq 5) 'five extension paths registered'
+Assert-True (@($ext.installedIds.PSObject.Properties).Count -eq 5 -and @($ext.installedIds.PSObject.Properties.Name) -contains (Join-Path $och 'extensions\openai-usage')) 'extensions.json records installedIds for registered extensions'
 $openaiPkg = (Read-Utf8 (Join-Path $och 'extensions\openai-usage\package.json')) | ConvertFrom-Json
 Assert-True ($openaiPkg.version -eq '0.2.0') 'openai-usage extension version 0.2.0 packaged'
 Assert-True ($null -eq $openaiPkg.openchamber.contributes.statusSection) 'openai-usage has no duplicate statusSection'
@@ -280,7 +283,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.8')) 'installed README mentions version 1.2.8'
+Assert-True ($setupReadme.Contains('1.2.9')) 'installed README mentions version 1.2.9'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -321,7 +324,7 @@ Write-Utf8NoBom (Join-Path $eoch 'extensions.json') @'
   "gitOrigins": { "C:\\Old\\extensions\\files-nav": { "url": "https://old", "gitIdentityId": "global" } },
   "capabilityGrants": { "files-nav": ["files","filesystem"], "other-ext": ["service"] },
   "capabilityScopes": { "files-nav": { "filesystem": ["~/**"] } },
-  "disabledGuests": { "files-nav": false },
+  "disabledGuests": { "files-nav": false, "openai-usage": true, "xai-usage": true },
   "storageIds": { "files-nav": "existing-storage-id-1234", "other-ext": "other-storage-id" }
 }
 '@
@@ -371,6 +374,7 @@ Assert-True ($eext.paths.Count -eq 6) 'other-ext path preserved + 5 new'
 Assert-True ($eext.storageIds.'files-nav' -eq 'existing-storage-id-1234') 'existing extension storage id preserved'
 Assert-True ($eext.capabilityGrants.'other-ext' -contains 'service') 'other extension grants preserved'
 Assert-True (-not ($eext.disabledGuests.PSObject.Properties.Name -contains 'files-nav')) 'legacy false disabledGuests entry removed'
+Assert-True (-not ($eext.disabledGuests.PSObject.Properties.Name -contains 'openai-usage') -and -not ($eext.disabledGuests.PSObject.Properties.Name -contains 'xai-usage')) 'installed usage extensions are enabled (removed from disabledGuests)'
 foreach ($p in @($eext.disabledGuests.PSObject.Properties)) { Assert-True ($p.Value -eq $true) ("merged disabledGuests value is literal true: " + $p.Name) }
 $eset = (Read-Utf8 (Join-Path $eoch 'settings.json')) | ConvertFrom-Json
 Assert-True ($eset.customSetting -eq 'keep' -and $eset.lightThemeId -eq 'claude-light' -and $eset.darkThemeId -eq 'claude-dark') 'settings merged and theme updated'
