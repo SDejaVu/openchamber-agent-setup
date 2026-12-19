@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.12. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.13. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.12.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.13.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -223,11 +223,11 @@ $ext = (Read-Utf8 (Join-Path $och 'extensions.json')) | ConvertFrom-Json
 Assert-True ($ext.paths.Count -eq 5) 'five extension paths registered'
 Assert-True (@($ext.installedIds.PSObject.Properties).Count -eq 5 -and @($ext.installedIds.PSObject.Properties.Name) -contains (Join-Path $och 'extensions\openai-usage')) 'extensions.json records installedIds for registered extensions'
 $openaiPkg = (Read-Utf8 (Join-Path $och 'extensions\openai-usage\package.json')) | ConvertFrom-Json
-Assert-True ($openaiPkg.version -eq '0.2.2') 'openai-usage extension version 0.2.2 packaged'
+Assert-True ($openaiPkg.version -eq '0.2.3') 'openai-usage extension version 0.2.3 packaged'
 Assert-True ($null -eq $openaiPkg.openchamber.contributes.statusSection) 'openai-usage has no duplicate statusSection'
 Assert-True ($null -ne $openaiPkg.openchamber.contributes.quota) 'openai-usage still provides native quota card'
 $openaiSvc = Read-Utf8 (Join-Path $och 'extensions\openai-usage\service\main.ts')
-Assert-True ($openaiSvc.Contains('/v1/organization/costs') -and $openaiSvc.Contains('openai-admin-key') -and $openaiSvc.Contains("windows['Admin API']")) 'openai-usage 0.2.2 packages Admin API spend, secret-file lookup and visible Admin API error row'
+Assert-True ($openaiSvc.Contains('/v1/organization/costs') -and $openaiSvc.Contains('openai-admin-key') -and $openaiSvc.Contains("windows['Admin API']") -and $openaiSvc.Contains('rawError.slice(0, 117)')) 'openai-usage 0.2.3 packages Admin API spend, secret-file lookup and length-limited Admin API error row'
 Assert-True ((Read-Utf8 (Join-Path $och 'extensions\openai-usage\service\main.js')).Contains('organization/costs')) 'openai-usage built service bundle includes Admin API code'
 Assert-True (-not ($ext.disabledGuests.PSObject.Properties.Name -contains 'files-nav') -and -not ($ext.disabledGuests.PSObject.Properties.Name -contains 'openai-usage') -and -not ($ext.disabledGuests.PSObject.Properties.Name -contains 'xai-usage')) 'fresh extensions.json does not list enabled guests as disabled'
 foreach ($p in @($ext.disabledGuests.PSObject.Properties)) { Assert-True ($p.Value -eq $true) ("disabledGuests value is literal true: " + $p.Name) }
@@ -283,7 +283,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.12')) 'installed README mentions version 1.2.12'
+Assert-True ($setupReadme.Contains('1.2.13')) 'installed README mentions version 1.2.13'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
