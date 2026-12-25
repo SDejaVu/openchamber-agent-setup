@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.15. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.16. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.15.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.16.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -207,6 +207,21 @@ Assert-True ($agentsMd.Contains('token-budget')) 'AGENTS.md contains token-budge
 Assert-File (Join-Path $oc 'output-style.md') 'output-style.md installed'
 Assert-File (Join-Path $oc 'scripts\token-budget.ps1') 'token-budget script installed'
 Assert-File (Join-Path $oc 'scripts\Install-ClaudeLike.ps1') 'ClaudeLike installer script installed'
+# DeepSeek Harness (dsh) integration: command + skill + runner scripts (nested folder).
+Assert-File (Join-Path $oc 'commands\dsh.md') 'dsh command installed'
+Assert-File (Join-Path $oc 'skills\dsh-parallel\SKILL.md') 'dsh-parallel skill installed'
+$dshSkill = Read-Utf8 (Join-Path $oc 'skills\dsh-parallel\SKILL.md')
+Assert-True ($dshSkill.Contains('$env:USERPROFILE\.config\opencode\scripts\dsh\dsh-run.mjs')) 'dsh skill uses portable runner path'
+Assert-File (Join-Path $oc 'scripts\dsh\dsh-run.mjs') 'dsh runner script installed'
+Assert-File (Join-Path $oc 'scripts\dsh\dsh-one.ps1') 'dsh wrapper script installed'
+Assert-File (Join-Path $oc 'scripts\dsh\headless-massai.patch.yml') 'dsh profile patch installed'
+$dshRunner = Read-Utf8 (Join-Path $oc 'scripts\dsh\dsh-run.mjs')
+$freshForward = $fresh.Replace('\', '/')
+Assert-True ($dshRunner.Contains($freshForward + '/AppData/Local/Programs/DeepSeek Harness MASS AI')) 'dsh runner DSH_ROOT adapted to target profile'
+Assert-True ($dshRunner.Contains($freshForward + '/AppData/Local/MASS AI/dsh')) 'dsh runner DSH_HOME adapted to target profile'
+Assert-True ($dshRunner.Contains('MASSAI_TOKEN') -and -not $dshRunner.Contains("'C:/Users/kot/AppData/Local/Programs/DeepSeek Harness MASS AI'") -and -not $dshRunner.Contains("'C:/Users/kot/AppData/Local/MASS AI/dsh'")) 'dsh runner has no foreign hardcoded profile paths'
+$scriptBak = Get-ChildItem (Join-Path $oc 'scripts') -Recurse -File | Where-Object { $_.Name -match '\.bak' }
+Assert-True (-not $scriptBak) 'backup files excluded from scripts'
 Assert-True ((Get-ChildItem (Join-Path $oc 'commands') -Filter '*.md').Count -eq 15) 'commands installed without free/normal (no Ollama)'
 Assert-NoFile (Join-Path $oc 'commands\free.md') 'no Ollama: free command not installed'
 Assert-NoFile (Join-Path $oc 'commands\normal.md') 'no Ollama: normal command not installed'
@@ -327,7 +342,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.15')) 'installed README mentions version 1.2.15'
+Assert-True ($setupReadme.Contains('1.2.16')) 'installed README mentions version 1.2.16'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash

@@ -2553,7 +2553,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.15";
+            badge.Text = "v1.2.16";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

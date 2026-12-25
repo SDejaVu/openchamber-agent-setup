@@ -1,12 +1,12 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.15**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.16**.
 
 ## Что установлено
 
 | Компонент | Где лежит | Что внутри |
 | --- | --- | --- |
-| Конфигурация агента | `%USERPROFILE%\.config\opencode` | `AGENTS.md` (русские правила, Claude-режим, бюджет токенов, модели, навыки), `opencode.json` (провайдеры, агенты, права), команды, стили ответа, скрипты |
+| Конфигурация агента | `%USERPROFILE%\.config\opencode` | `AGENTS.md` (русские правила, Claude-режим, бюджет токенов, модели, навыки), `opencode.json` (провайдеры, агенты, права), команды, стили ответа, скрипты, интеграция с DeepSeek Harness: `/dsh`, навык `dsh-parallel`, раннер `scripts\dsh\` с путями под текущий профиль (сам DeepSeek Harness MASS AI нужно установить отдельно) |
 | Навыки | `%USERPROFILE%\.config\opencode\skills`, `%USERPROFILE%\.claude\skills`, `%USERPROFILE%\.agents\skills` | каталог навыков с оптимизацией видимости (`skills-admin`: 411 скрыто, 102 видимы), 7 навыков Claude-режима, навыки `.agents` |
 | Темы | `%USERPROFILE%\.config\openchamber\themes` | Claude Dark и Claude Light, выбраны в настройках OpenChamber |
 | Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.4 (расход OpenAI: Admin API по данным кабинета через прокси из окружения или системный прокси Windows + запасной расчёт по локальной базе OpenCode; при ошибке Admin API в карточке видна строка «Admin API» с HTTP-статусом и сокращённым текстом ответа OpenAI), `xai-usage`, `openchamber-nvitop` (монитор GPU) |

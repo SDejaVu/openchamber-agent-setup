@@ -12,7 +12,7 @@ $ClaudeDir = Join-Path $HomeDir '.claude'
 $AgentsDir = Join-Path $HomeDir '.agents'
 $RuProject = if ($env:OPENCHAMBER_RU_DIR) { $env:OPENCHAMBER_RU_DIR } else { Join-Path (Split-Path $Project -Parent) 'openchamber-ru' }
 
-$Version = '1.2.15'
+$Version = '1.2.16'
 $Dist = Join-Path $Project 'dist'
 $Build = Join-Path $Project 'build'
 $Payload = Join-Path $Build 'payload'
@@ -123,7 +123,16 @@ Copy-Item -LiteralPath (Join-Path $OpenCodeDir 'output-style.md') -Destination (
 Copy-FilesNoBak (Join-Path $OpenCodeDir 'commands') (Join-Path $cfgOut 'commands') '*.md'
 Copy-FilesNoBak (Join-Path $OpenCodeDir 'output-styles') (Join-Path $cfgOut 'output-styles') '*.md'
 Copy-FilesNoBak (Join-Path $OpenCodeDir 'plugins') (Join-Path $cfgOut 'plugins')
-Copy-FilesNoBak (Join-Path $OpenCodeDir 'scripts') (Join-Path $cfgOut 'scripts')
+$scriptsSrc = Join-Path $OpenCodeDir 'scripts'
+$scriptsOut = Join-Path $cfgOut 'scripts'
+New-Item -ItemType Directory -Force -Path $scriptsOut | Out-Null
+foreach ($f in Get-ChildItem -LiteralPath $scriptsSrc -Recurse -File) {
+    if ($f.Name -match '\.bak') { continue }
+    $rel = $f.FullName.Substring($scriptsSrc.Length + 1)
+    $dstFile = Join-Path $scriptsOut $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstFile) | Out-Null
+    Copy-Item -LiteralPath $f.FullName -Destination $dstFile -Force
+}
 
 $liveCfg = Get-Content -LiteralPath (Join-Path $OpenCodeDir 'opencode.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $secretValues = New-Object System.Collections.Generic.List[string]
