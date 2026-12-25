@@ -1192,7 +1192,7 @@ namespace OpenChamberAgentSetup
         {
             string src = Path.Combine(payloadDir, "ru-patch");
             string dst = Path.Combine(openchamberDir, "ru-patch");
-            string[] files = new string[] { "ru-RU.js", "ru-flavor.js", "reapply.js", "autostart.js", "watch-ru.js", "install-ru.cmd", "uninstall-ru.cmd", "README.md", "LICENSE" };
+            string[] files = new string[] { "ru-RU.js", "ru-flavor.js", "reapply.js", "native-ru.js", "autostart.js", "watch-ru.js", "install-ru.cmd", "uninstall-ru.cmd", "README.md", "LICENSE" };
             Directory.CreateDirectory(dst);
             int copied = 0;
             foreach (string name in files)
@@ -2553,7 +2553,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.16";
+            badge.Text = "v1.2.17";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

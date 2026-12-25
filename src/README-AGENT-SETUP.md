@@ -1,6 +1,6 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.16**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.17**.
 
 ## Что установлено
 
@@ -11,7 +11,7 @@
 | Темы | `%USERPROFILE%\.config\openchamber\themes` | Claude Dark и Claude Light, выбраны в настройках OpenChamber |
 | Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.4 (расход OpenAI: Admin API по данным кабинета через прокси из окружения или системный прокси Windows + запасной расчёт по локальной базе OpenCode; при ошибке Admin API в карточке видна строка «Admin API» с HTTP-статусом и сокращённым текстом ответа OpenAI), `xai-usage`, `openchamber-nvitop` (монитор GPU) |
 | CUA Driver | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`, `%USERPROFILE%\.cua-driver\skills\cua-driver` | `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe`, навык CUA; MCP-сервер `cua-driver` прописан в `opencode.json` с путём под текущий профиль |
-| Русская локализация | `%USERPROFILE%\.config\openchamber\ru-patch` | `ru-RU.js` (12 454 ключа, все строки 2.12.0), `ru-flavor.js`, `reapply.js`, `watch-ru.js`, `autostart.js`, команды установки/удаления; патч OpenChamber 2.10.1+ (проверено на 2.12.0: словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`; в 2.12+ правится `store-*.js` и `penDragRelay-*.js`, в старых сборках — `katex.min-*.js`, `index-*.js` с картой локалей) и сторож автообновления в автозагрузке |
+| Русская локализация | `%USERPROFILE%\.config\openchamber\ru-patch` | `ru-RU.js` (12 454 ключа, все строки 2.12.0), `ru-flavor.js`, `reapply.js`, `native-ru.js`, `watch-ru.js`, `autostart.js`, команды установки/удаления; патч OpenChamber 2.10.1+ (проверено на 2.12.0: словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`; в 2.12+ правится `store-*.js` и `penDragRelay-*.js`, в старых сборках — `katex.min-*.js`, `index-*.js` с картой локалей) и перевод нативного меню Electron в `resources\app.asar` (главное меню, трей, контекстные меню, диалоги; оригинал — в `backup-auto\app.asar\app.asar`) и сторож автообновления в автозагрузке |
 | Локальные модели Ollama | `%USERPROFILE%\.config\opencode\ollama` | устанавливаются **только если Ollama обнаружена** на целевом профиле/ПК: `Modelfile.*`, лаунчеры, README, автозагрузка. Если Ollama не найдена, настройки локального ИИ (`providers.ollama`, агенты `local`/`free`/`worker`, `mode-switch`, команды `free`/`normal`) пропускаются |
 
 ## Подключение провайдеров по API

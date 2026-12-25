@@ -12,7 +12,7 @@ $ClaudeDir = Join-Path $HomeDir '.claude'
 $AgentsDir = Join-Path $HomeDir '.agents'
 $RuProject = if ($env:OPENCHAMBER_RU_DIR) { $env:OPENCHAMBER_RU_DIR } else { Join-Path (Split-Path $Project -Parent) 'openchamber-ru' }
 
-$Version = '1.2.16'
+$Version = '1.2.17'
 $Dist = Join-Path $Project 'dist'
 $Build = Join-Path $Project 'build'
 $Payload = Join-Path $Build 'payload'
@@ -216,7 +216,7 @@ Copy-Item -LiteralPath $sqlite -Destination (Join-Path $toolsOut 'sqlite3.exe') 
 # 5. Russian localization kit
 $ruOut = Join-Path $Payload 'ru-patch'
 New-Item -ItemType Directory -Force -Path $ruOut | Out-Null
-foreach ($name in @('ru-RU.js', 'ru-flavor.js', 'reapply.js', 'autostart.js', 'watch-ru.js', 'install-ru.cmd', 'uninstall-ru.cmd', 'README.md', 'LICENSE')) {
+foreach ($name in @('ru-RU.js', 'ru-flavor.js', 'reapply.js', 'native-ru.js', 'autostart.js', 'watch-ru.js', 'install-ru.cmd', 'uninstall-ru.cmd', 'README.md', 'LICENSE')) {
     $from = Join-Path $RuProject $name
     if (-not (Test-Path -LiteralPath $from)) { throw "Ru kit file not found: $from" }
     Copy-Item -LiteralPath $from -Destination (Join-Path $ruOut $name) -Force

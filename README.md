@@ -1,10 +1,10 @@
 # OpenChamber Agent Setup
 
-Установщик `OpenChamber-Agent-Setup-1.2.16.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
+Установщик `OpenChamber-Agent-Setup-1.2.17.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
 
 ## Установка
 
-Скачайте `OpenChamber-Agent-Setup-1.2.16.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
+Скачайте `OpenChamber-Agent-Setup-1.2.17.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
 
 ## Что внутри установщика
 
@@ -14,11 +14,16 @@
 - **Расширения OpenChamber**: `files-nav`, `deepseek-usage`, `openai-usage` 0.2.4, `xai-usage`, `openchamber-nvitop` с регистрацией в `extensions.json`. `openai-usage` показывает расход OpenAI по данным кабинета через Admin API (`GET /v1/organization/costs`) при наличии Admin-ключа в `~/.config/opencode/secrets/openai-admin-key` или `OPENAI_ADMIN_KEY`; без ключа или при ошибке API автоматически считает по локальной базе OpenCode, а при заданном, но не сработавшем ключе показывает строку «Admin API» с причиной. Установщик не пишет в `disabledGuests` значения `false` (схема OpenChamber принимает только `true`) и очищает такие устаревшие записи при слиянии.
 - **Интеграция с DeepSeek Harness (dsh)**: команда `/dsh` (`commands\dsh.md`), навык `dsh-parallel` и раннер `scripts\dsh\` (`dsh-run.mjs`, `dsh-one.ps1`, `headless-massai.patch.yml`) с путями под целевой профиль. Сам DeepSeek Harness MASS AI установщик не ставит — он должен быть установлен на ПК отдельно (профиль `headless`, токен MASS AI в `%LOCALAPPDATA%\MASS AI\dsh\.credentials.yaml` или `MASSAI_TOKEN`).
 - **CUA Driver**: упакованные бинарники `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe` и навык `cua-driver`; установка в `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` и `%USERPROFILE%\.cua-driver\skills\cua-driver`, прописывание MCP-сервера `cua-driver` в `opencode.json` с путём под целевой профиль.
-- **Русская локализация (OpenChamber 2.10.1+, проверено на 2.12.0)**: комплект `ru-patch` (`reapply.js`, `watch-ru.js`, `autostart.js`, `ru-RU.js`, `ru-flavor.js`, команды install/uninstall), словарь на 12 454 ключа (все строки 2.12.0), полный патч (словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, в старых сборках — карта локалей; в 2.12+ патч применяется к `store-*.js` и `penDragRelay-*.js`), резервные копии `backup-auto\<бандл>\` и сторож автообновления `OpenChamber RU AutoPatch.vbs` → `watch-ru.js` в автозагрузке (нужен Node.js 18+).
+- **Русская локализация (OpenChamber 2.10.1+, проверено на 2.12.0)**: комплект `ru-patch` (`reapply.js`, `native-ru.js`, `watch-ru.js`, `autostart.js`, `ru-RU.js`, `ru-flavor.js`, команды install/uninstall), словарь на 12 454 ключа (все строки 2.12.0), полный патч веб-интерфейса (словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, в старых сборках — карта локалей; в 2.12+ патч применяется к `store-*.js` и `penDragRelay-*.js`), перевод нативного меню Electron (главное меню, трей, контекстные меню, диалоги) через словари локалей в `resources\app.asar`, резервные копии `backup-auto\<бандл>\` (включая `backup-auto\app.asar\app.asar`) и сторож автообновления `OpenChamber RU AutoPatch.vbs` → `watch-ru.js` в автозагрузке (нужен Node.js 18+).
 - **Локальные модели Ollama**: только если Ollama обнаружена в целевом профиле (`%LOCALAPPDATA%\Programs\Ollama\ollama.exe`) или в PATH текущего пользователя; иначе компонент пропускается, автозагрузка и файлы не создаются.
 - **Подключение провайдеров по API**: диалог ввода ключей DeepSeek, xAI, OpenAI и отдельного необязательного **OpenAI Admin API-ключа** (для точного расхода OpenAI по данным кабинета). Ключи провайдеров проверяются HTTP-запросом к API и сохраняются в `opencode.db` (таблица `credential`, через встроенный `sqlite3.exe`) и в `opencode.json`; Admin-ключ сохраняется только локально в `~/.config/opencode/secrets/openai-admin-key` и не попадает в `opencode.json` и журнал. После подключения сразу применяется оптимизация моделей (DeepSeek V4.1 Flash 1214 с вариантами `high`/`max`/`low`/`none`, xAI Grok резерв, только OpenAI — `gpt-6-luna-flex`, мелкие задачи — локальная Ollama при наличии). Кнопка «Настроить позже» пропускает шаг.
 
 API-ключи не встраиваются в exe и не попадают в журнал. История чатов, память и веса моделей в установщик не входят. Существующие `opencode.json`, `extensions.json`, `settings.json`, `preferences.json` и `config.json` расширений объединяются с текущими; перед изменением создаются резервные копии в `%USERPROFILE%\.config\openchamber\agent-installer-backup\<дата-время>\`.
+
+## Изменения 1.2.17
+
+- **Переведено основное (нативное) меню OpenChamber.** В 2.12 подписи меню Electron (OpenChamber, File, Edit, View, Go, Window, Help, трей, контекстные меню, диалоги обновления и расширений) хранятся в словарях локалей main-процесса внутри `resources\app.asar` (`dist-bundle/main.mjs`, `dist-bundle/early-startup.mjs`) и не входят в веб-словарь. Новый модуль `ru-patch\native-ru.js` добавляет в эти словари русский блок `ru` (главное меню: «О программе OpenChamber», «Проверить обновления», «Настройки», «Перезагрузить интерфейс», «Перезапустить», «Палитра команд», «Выйти», «Выйти и остановить сервер», разделы «Файл», «Правка», «Вид», «Переход», «Окно», «Справка» и все пункты подменю), пересобирает `app.asar` и обновляет SHA-256; оригинал сохраняется в `backup-auto\app.asar\app.asar`, `reapply.js --restore` возвращает и его. `reapply.js` и `watch-ru.js` вызывают патч при каждом применении и после обновлений OpenChamber; если приложение запущено и `app.asar` занят, сторож повторяет попытку и применяет перевод меню после его закрытия. Для уже запущенной 2.12.0 на этом ПК меню переведено; перезапустите OpenChamber.
+- Включает все изменения 1.2.16.
 
 ## Изменения 1.2.16
 
@@ -120,7 +125,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 Пакет собирается из живых настроек текущего пользователя (`%USERPROFILE%\.config\opencode`, `%USERPROFILE%\.config\openchamber`, `%USERPROFILE%\.claude`, `%USERPROFILE%\.agents`, `%USERPROFILE%\.cua-driver`) и соседнего репозитория `openchamber-ru` (путь можно переопределить переменной `OPENCHAMBER_RU_DIR`). Также нужны установленный CUA Driver, `sqlite3.exe` в `PATH` и установленная OpenChamber для эталонных файлов русификации. При сборке выполняется проверка, что значения API-ключей не попали в пакет.
 
-Результат: `dist\OpenChamber-Agent-Setup-1.2.16.exe` и `dist\SHA256SUMS.txt`.
+Результат: `dist\OpenChamber-Agent-Setup-1.2.17.exe` и `dist\SHA256SUMS.txt`.
 
 ## Проверка
 

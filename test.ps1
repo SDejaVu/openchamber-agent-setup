@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.16. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.17. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.16.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.17.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -295,9 +295,10 @@ foreach ($p in $ext.paths) { Assert-True ($p.StartsWith($och, [StringComparison]
 
 # Russian localization 2.10.1+
 $kit = Join-Path $och 'ru-patch'
-foreach ($f in @('ru-RU.js', 'ru-flavor.js', 'reapply.js', 'autostart.js', 'watch-ru.js', 'install-ru.cmd', 'uninstall-ru.cmd', 'README.md')) {
+foreach ($f in @('ru-RU.js', 'ru-flavor.js', 'reapply.js', 'native-ru.js', 'autostart.js', 'watch-ru.js', 'install-ru.cmd', 'uninstall-ru.cmd', 'README.md')) {
     Assert-File (Join-Path $kit $f) ("ru kit file installed: $f")
 }
+Assert-True ((Read-Utf8 (Join-Path $kit 'native-ru.js')).Contains('patchAsar') -and (Read-Utf8 (Join-Path $kit 'native-ru.js')).Contains('MENU_LOCALE_DICTIONARIES')) 'native menu (app.asar) patcher packaged with ru kit'
 Assert-KatexPatched $freshAssets 'fresh katex'
 Assert-True ((Read-Utf8 (Join-Path $freshAssets $PenName)).Contains('import("./ru-flavor.js")')) 'fresh penDragRelay: ru-flavor loader connected'
 Assert-True ((Read-Utf8 (Join-Path $freshAssets $OwnerName)).Contains('ru:"ru-RU"')) 'fresh index: locale map ru-RU'
@@ -342,7 +343,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.16')) 'installed README mentions version 1.2.16'
+Assert-True ($setupReadme.Contains('1.2.17')) 'installed README mentions version 1.2.17'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
