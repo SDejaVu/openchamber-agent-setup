@@ -1,10 +1,10 @@
 # OpenChamber Agent Setup
 
-Установщик `OpenChamber-Agent-Setup-1.2.14.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
+Установщик `OpenChamber-Agent-Setup-1.2.15.exe` для Windows 10/11 (x64), который переносит текущие доработки агента OpenChamber на другой ПК или переустанавливает их после обновления.
 
 ## Установка
 
-Скачайте `OpenChamber-Agent-Setup-1.2.14.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
+Скачайте `OpenChamber-Agent-Setup-1.2.15.exe` из раздела [Releases](../../releases/latest), запустите и выберите нужные компоненты. **Перед установкой полностью закройте OpenChamber** (окно, значок в трее и фоновый OpenChamber Server) — установщик проверяет это и не даст продолжить, пока приложение запущено, иначе при выходе оно может перезаписать новые настройки старыми. Установщик не требует прав администратора и ставит всё в профиль текущего пользователя. Файл не подписан сертификатом, поэтому SmartScreen может показать предупреждение «Неизвестный издатель».
 
 ## Что внутри установщика
 
@@ -13,14 +13,16 @@
 - **Темы**: Claude Dark и Claude Light с выбором в настройках OpenChamber.
 - **Расширения OpenChamber**: `files-nav`, `deepseek-usage`, `openai-usage` 0.2.4, `xai-usage`, `openchamber-nvitop` с регистрацией в `extensions.json`. `openai-usage` показывает расход OpenAI по данным кабинета через Admin API (`GET /v1/organization/costs`) при наличии Admin-ключа в `~/.config/opencode/secrets/openai-admin-key` или `OPENAI_ADMIN_KEY`; без ключа или при ошибке API автоматически считает по локальной базе OpenCode, а при заданном, но не сработавшем ключе показывает строку «Admin API» с причиной. Установщик не пишет в `disabledGuests` значения `false` (схема OpenChamber принимает только `true`) и очищает такие устаревшие записи при слиянии.
 - **CUA Driver**: упакованные бинарники `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe` и навык `cua-driver`; установка в `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` и `%USERPROFILE%\.cua-driver\skills\cua-driver`, прописывание MCP-сервера `cua-driver` в `opencode.json` с путём под целевой профиль.
-- **Русская локализация (OpenChamber 2.10.1+, проверено на 2.11.0)**: комплект `ru-patch` (`reapply.js`, `watch-ru.js`, `autostart.js`, `ru-RU.js`, `ru-flavor.js`, команды install/uninstall), полный патч (словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, карта локалей), резервные копии `backup-auto\<бандл>\` и сторож автообновления `OpenChamber RU AutoPatch.vbs` → `watch-ru.js` в автозагрузке (нужен Node.js 18+).
+- **Русская локализация (OpenChamber 2.10.1+, проверено на 2.12.0)**: комплект `ru-patch` (`reapply.js`, `watch-ru.js`, `autostart.js`, `ru-RU.js`, `ru-flavor.js`, команды install/uninstall), словарь на 12 454 ключа (все строки 2.12.0), полный патч (словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`, в старых сборках — карта локалей; в 2.12+ патч применяется к `store-*.js` и `penDragRelay-*.js`), резервные копии `backup-auto\<бандл>\` и сторож автообновления `OpenChamber RU AutoPatch.vbs` → `watch-ru.js` в автозагрузке (нужен Node.js 18+).
 - **Локальные модели Ollama**: только если Ollama обнаружена в целевом профиле (`%LOCALAPPDATA%\Programs\Ollama\ollama.exe`) или в PATH текущего пользователя; иначе компонент пропускается, автозагрузка и файлы не создаются.
 - **Подключение провайдеров по API**: диалог ввода ключей DeepSeek, xAI, OpenAI и отдельного необязательного **OpenAI Admin API-ключа** (для точного расхода OpenAI по данным кабинета). Ключи провайдеров проверяются HTTP-запросом к API и сохраняются в `opencode.db` (таблица `credential`, через встроенный `sqlite3.exe`) и в `opencode.json`; Admin-ключ сохраняется только локально в `~/.config/opencode/secrets/openai-admin-key` и не попадает в `opencode.json` и журнал. После подключения сразу применяется оптимизация моделей (DeepSeek V4.1 Flash 1214 с вариантами `high`/`max`/`low`/`none`, xAI Grok резерв, только OpenAI — `gpt-6-luna-flex`, мелкие задачи — локальная Ollama при наличии). Кнопка «Настроить позже» пропускает шаг.
 
 API-ключи не встраиваются в exe и не попадают в журнал. История чатов, память и веса моделей в установщик не входят. Существующие `opencode.json`, `extensions.json`, `settings.json`, `preferences.json` и `config.json` расширений объединяются с текущими; перед изменением создаются резервные копии в `%USERPROFILE%\.config\openchamber\agent-installer-backup\<дата-время>\`.
 
-## Изменения 1.2.14
+## Изменения 1.2.15
 
+- **Русификация под OpenChamber 2.12.0.** В 2.12 бандлы переименованы: базовый словарь, список языков, подписи и загрузчик локалей переехали из `katex.min-*.js` в `store-*.js`, шутливые фразы остались в `penDragRelay-*.js`, а `index-*.js` с картой локалей в сборке больше нет. Патч установщика, `ru-patch\reapply.js` и `watch-ru.js` теперь находят бандлы по содержимому и поддерживают обе схемы (≤ 2.11 и 2.12+), бэкапы складываются в `backup-auto\store-*`.
+- Словарь `ru-RU.js` обновлён под 2.12.0: переведены все новые строки (1 573 ключа — аккаунт и синхронизация, компьютеры, рабочие процессы, общие страницы, голос, расширения и др.), исправлены старые непереведённые термины (`worktree` → «рабочее дерево», `Mini Chat` → «мини-чат», `Pull request`/`Merge request`, `Resource Monitor`), всего 12 454 ключа. Словарь в установщике обновляется из `..\openchamber-ru`.
 - `openai-usage` **0.2.4** теперь выполняет запрос к OpenAI Admin API через прокси: сначала берёт `HTTPS_PROXY` / `https_proxy` / `ALL_PROXY` / `HTTP_PROXY` из окружения, а если их нет — читает системный прокси Windows (`ProxyEnable` / `ProxyServer` в параметрах Интернета). Раньше Node-fetch шёл напрямую и на ПК с доступом к OpenAI только через локальный прокси/VPN получал `403 unsupported_country_region_territory`, хотя PowerShell и браузер через системный прокси работали.
 - Учитывается `NO_PROXY` для `api.openai.com`; для прокси используется `undici` `ProxyAgent`, встроенный в собранный `service/main.js` (отдельные зависимости на ПК не нужны).
 - Включает все исправления 1.2.6–1.2.13.
@@ -112,7 +114,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 Пакет собирается из живых настроек текущего пользователя (`%USERPROFILE%\.config\opencode`, `%USERPROFILE%\.config\openchamber`, `%USERPROFILE%\.claude`, `%USERPROFILE%\.agents`, `%USERPROFILE%\.cua-driver`) и соседнего репозитория `openchamber-ru` (путь можно переопределить переменной `OPENCHAMBER_RU_DIR`). Также нужны установленный CUA Driver, `sqlite3.exe` в `PATH` и установленная OpenChamber для эталонных файлов русификации. При сборке выполняется проверка, что значения API-ключей не попали в пакет.
 
-Результат: `dist\OpenChamber-Agent-Setup-1.2.14.exe` и `dist\SHA256SUMS.txt`.
+Результат: `dist\OpenChamber-Agent-Setup-1.2.15.exe` и `dist\SHA256SUMS.txt`.
 
 ## Проверка
 

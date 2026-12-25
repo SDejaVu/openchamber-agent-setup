@@ -537,6 +537,15 @@ namespace OpenChamberAgentSetup
                     string dir = rel.Length == 0 ? basePath : Path.Combine(basePath, rel);
                     if (!Directory.Exists(dir)) continue;
                     if (Directory.GetFiles(dir, "katex.min-*.js").Length > 0) return dir;
+                    foreach (string storeFile in Directory.GetFiles(dir, "store-*.js"))
+                    {
+                        try
+                        {
+                            string storeText = File.ReadAllText(storeFile, new UTF8Encoding(false));
+                            if (storeText.Contains("openchamber.i18n.v1") && storeText.Contains("common.language.english")) return dir;
+                        }
+                        catch { }
+                    }
                 }
             }
             return null;
@@ -1268,11 +1277,26 @@ namespace OpenChamberAgentSetup
             bool changedAny = false;
 
             string[] katexFiles = Directory.GetFiles(assets, "katex.min-*.js");
+            string storeName = null;
             if (katexFiles.Length == 0)
-                throw new InvalidOperationException("В assets не найден katex.min-*.js — патч локализации не применён.");
-            string katexName = Path.GetFileName(katexFiles[0]);
-            string katexPath = Path.Combine(assets, katexName);
-            string backupDir = Path.Combine(kitDir, "backup-auto", Path.GetFileNameWithoutExtension(katexName));
+            {
+                // OpenChamber 2.12+: базовый словарь и загрузчик локалей лежат в store-*.js.
+                foreach (string storeFile in Directory.GetFiles(assets, "store-*.js"))
+                {
+                    string storeText = File.ReadAllText(storeFile, utf8NoBom);
+                    if (storeText.Contains("openchamber.i18n.v1") && storeText.Contains("common.language.english"))
+                    {
+                        storeName = Path.GetFileName(storeFile);
+                        break;
+                    }
+                }
+                if (storeName == null)
+                    throw new InvalidOperationException("В assets не найден бандл локализации (katex.min-*.js или store-*.js) — патч локализации не применён.");
+            }
+            string katexName = katexFiles.Length > 0 ? Path.GetFileName(katexFiles[0]) : null;
+            string katexPath = katexName != null ? Path.Combine(assets, katexName) : null;
+            string markerName = katexName ?? storeName;
+            string backupDir = Path.Combine(kitDir, "backup-auto", Path.GetFileNameWithoutExtension(markerName));
 
             // 1. Словари.
             foreach (string name in new string[] { "ru-RU.js", "ru-flavor.js" })
@@ -1304,10 +1328,158 @@ namespace OpenChamberAgentSetup
                 }
             }
 
+            List<string> errors = new List<string>();
+            if (storeName != null)
+            {
+                // 2'. OpenChamber 2.12+: стор с базовым словарём, локалями и загрузчиком ru-flavor.
+                string storePath = Path.Combine(assets, storeName);
+                string originalStore = File.ReadAllText(storePath, utf8NoBom);
+                string storeText = originalStore;
+
+                // список языков
+                Match storeList = Regex.Match(storeText, "\\[`en`,`de`,`fr`[^\\]]*\\]");
+                if (!storeList.Success)
+                {
+                    Warn("список языков не найден в " + storeName + " (возможно, изменился формат)");
+                }
+                else if (storeList.Value.Contains("`ru`"))
+                {
+                    Log("[=] \"ru\" уже в списке языков");
+                }
+                else
+                {
+                    string newList = storeList.Value.Substring(0, storeList.Value.Length - 1) + ",`ru`]";
+                    storeText = storeText.Substring(0, storeList.Index) + newList + storeText.Substring(storeList.Index + storeList.Length);
+                    Log("[OK] язык \"ru\" добавлен в список языков");
+                }
+
+                // карта подписей языков
+                Match storeLabelMap = Regex.Match(storeText, "\\{en:`common\\.language\\.english`,fr:[^}]*\\}");
+                if (!storeLabelMap.Success)
+                {
+                    Warn("карта подписей языков не найдена в " + storeName);
+                }
+                else if (storeLabelMap.Value.Contains("ru:`common.language.russian`"))
+                {
+                    Log("[=] подпись языка ru уже в карте");
+                }
+                else
+                {
+                    string newMap = storeLabelMap.Value.Substring(0, storeLabelMap.Value.Length - 1) + ",ru:`common.language.russian`}";
+                    storeText = storeText.Substring(0, storeLabelMap.Index) + newMap + storeText.Substring(storeLabelMap.Index + storeLabelMap.Length);
+                    Log("[OK] подпись языка ru добавлена в карту");
+                }
+
+                // подпись «Русский» в базовом словаре
+                if (storeText.Contains("\"common.language.russian\""))
+                {
+                    Log("[=] подпись common.language.russian уже в базовом словаре");
+                }
+                else
+                {
+                    string storeAnchor = "\"common.language.english\":`English`,";
+                    if (storeText.Contains(storeAnchor))
+                    {
+                        storeText = ReplaceFirst(storeText, storeAnchor, storeAnchor + "\"common.language.russian\":`Русский`,");
+                        Log("[OK] подпись «Русский» добавлена в базовый словарь");
+                    }
+                    else
+                    {
+                        Warn("якорь common.language.english не найден в " + storeName);
+                    }
+                }
+
+                // определение локали ru / ru-*
+                if (storeText.Contains("return`ru`"))
+                {
+                    Log("[=] определение локали ru уже есть");
+                }
+                else
+                {
+                    string storeDetectAnchor = "if(t2.startsWith(`en`))return`en`;";
+                    if (storeText.Contains(storeDetectAnchor))
+                    {
+                        storeText = ReplaceFirst(storeText, storeDetectAnchor, storeDetectAnchor + "if(t2===`ru`||t2.startsWith(`ru-`))return`ru`;");
+                        Log("[OK] определение локали ru добавлено");
+                    }
+                    else
+                    {
+                        Warn("функция определения локали не найдена в " + storeName);
+                    }
+                }
+
+                // загрузчик словаря ru-RU.js
+                if (storeText.Contains("import(\"./ru-RU.js\")"))
+                {
+                    Log("[=] ветка импорта ru-RU.js уже подключена: " + storeName);
+                }
+                else
+                {
+                    Match storeImport = Regex.Match(storeText, "e2===`gl`\\?await ([\\w$]+)\\(\\(\\)=>import\\(\"\\.\\/gl-[^\"]+\"\\),\\[\\]\\):\\{dict:U\\}\\)\\.dict");
+                    if (!storeImport.Success)
+                    {
+                        errors.Add("не найден динамический import словарей в " + storeName);
+                    }
+                    else
+                    {
+                        string anchor = storeImport.Value;
+                        string suffix = ":{dict:U}).dict";
+                        string repl = anchor.Substring(0, anchor.Length - suffix.Length)
+                            + ":e2===`ru`?await " + storeImport.Groups[1].Value + "(()=>import(\"./ru-RU.js\"),[]):{dict:U}).dict";
+                        storeText = ReplaceFirst(storeText, anchor, repl);
+                        Log("[OK] подключён словарь ru-RU.js: " + storeName);
+                    }
+                }
+
+                if (errors.Count == 0 && storeText != originalStore)
+                {
+                    BackupVersioned(assets, storeName, backupDir);
+                    File.WriteAllText(storePath, storeText, utf8NoBom);
+                    changedAny = true;
+                }
+
+                // загрузчик шутливых фраз (flavor) в penDragRelay-*.js
+                string[] penFiles = Directory.GetFiles(assets, "penDragRelay-*.js");
+                if (penFiles.Length == 0)
+                {
+                    Warn("penDragRelay-*.js не найден (шутливые фразы не подключены)");
+                }
+                else
+                {
+                    string penName = Path.GetFileName(penFiles[0]);
+                    string penPath = Path.Combine(assets, penName);
+                    string penText = File.ReadAllText(penPath, utf8NoBom);
+                    if (penText.Contains("import(\"./ru-flavor.js\")"))
+                    {
+                        Log("[=] ru-flavor.js уже подключён: " + penName);
+                    }
+                    else
+                    {
+                        Match penMap = Regex.Match(penText, "de:\\(\\)=>([\\w$]+)\\(\\(\\)=>import\\(\"\\.\\/de-[^\"]+\"\\),\\[\\]\\)");
+                        if (!penMap.Success)
+                        {
+                            Warn("загрузчик ru-flavor.js не найден в " + penName);
+                        }
+                        else
+                        {
+                            string addition = ",ru:()=>" + penMap.Groups[1].Value + "(()=>import(\"./ru-flavor.js\"),[])";
+                            string patchedPen = ReplaceFirst(penText, penMap.Value, penMap.Value + addition);
+                            if (patchedPen != penText)
+                            {
+                                BackupVersioned(assets, penName, backupDir);
+                                File.WriteAllText(penPath, patchedPen, utf8NoBom);
+                                changedAny = true;
+                                Log("[OK] ru-flavor.js подключён: " + penName);
+                            }
+                        }
+                    }
+                }
+            }
+            else
+            {
             // 2. katex.min-*.js
             string original = File.ReadAllText(katexPath, utf8NoBom);
             string text = original;
-            List<string> errors = new List<string>();
 
             // 2a. ветка e==="ru" в динамическом import словарей.
             if (text.Contains("import(\"./ru-RU.js\")"))
@@ -1511,6 +1683,7 @@ namespace OpenChamberAgentSetup
                 {
                     Warn("файл с картой локалей не найден (необязательно)");
                 }
+            }
             }
 
             if (errors.Count > 0)
@@ -2380,7 +2553,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.14";
+            badge.Text = "v1.2.15";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

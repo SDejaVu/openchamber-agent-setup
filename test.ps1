@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.14. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.15. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.14.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.15.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -58,7 +58,7 @@ $PenBackup = $PenBackupFile.FullName
 
 $OwnerName = $null
 $OwnerOriginal = $null
-foreach ($f in Get-ChildItem -LiteralPath $LiveAssets -Filter 'index-*.js') {
+foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $LiveRuKit 'backup-auto') -Recurse -Filter 'index-*.js' | Sort-Object LastWriteTime -Descending)) {
     $t = Read-Utf8 $f.FullName
     if ($t.Contains('en:"en-US"') -and $t.Contains('de:"de-DE"')) {
         $OwnerName = $f.Name
@@ -66,7 +66,51 @@ foreach ($f in Get-ChildItem -LiteralPath $LiveAssets -Filter 'index-*.js') {
         break
     }
 }
-if (-not $OwnerName) { throw 'Live locale map owner not found' }
+if (-not $OwnerName) { throw 'Locale map owner backup not found in backup-auto' }
+
+# OpenChamber 2.12+ layout backups (store-*.js + penDragRelay-*.js).
+$StoreBackupFile = $null
+$Pen212BackupFile = $null
+foreach ($d in (Get-ChildItem -LiteralPath (Join-Path $LiveRuKit 'backup-auto') -Directory | Sort-Object LastWriteTime -Descending)) {
+    $sf = Get-ChildItem -LiteralPath $d.FullName -Filter 'store-*.js' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $sf) { continue }
+    $st = Read-Utf8 $sf.FullName
+    if (-not ($st.Contains('openchamber.i18n.v1') -and $st.Contains('common.language.english'))) { continue }
+    if ($st.Contains('common.language.russian')) { continue }
+    $pf = Get-ChildItem -LiteralPath $d.FullName -Filter 'penDragRelay-*.js' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pf) { continue }
+    $pt = Read-Utf8 $pf.FullName
+    $pm = [regex]::Match($pt, 'de:\(\)=>([\w$]+)\(\(\)=>import\("\./de-[^"]+"\),\[\]\)')
+    if (-not $pm.Success) { continue }
+    $StoreBackupFile = $sf
+    $Pen212BackupFile = $pf
+    break
+}
+if (-not $StoreBackupFile) { throw 'Live original store-*.js backup not found in backup-auto' }
+$StoreName = $StoreBackupFile.Name
+$StoreBase = [System.IO.Path]::GetFileNameWithoutExtension($StoreName)
+$StoreBackup = $StoreBackupFile.FullName
+$Pen212Name = $Pen212BackupFile.Name
+$Pen212Backup = $Pen212BackupFile.FullName
+
+function New-FakeApp212([string]$Dir) {
+    $assets = Join-Path $Dir 'resources\web-dist\assets'
+    New-Item -ItemType Directory -Force -Path $assets | Out-Null
+    Copy-Item -LiteralPath $StoreBackup -Destination (Join-Path $assets $StoreName) -Force
+    Copy-Item -LiteralPath $Pen212Backup -Destination (Join-Path $assets $Pen212Name) -Force
+    return $assets
+}
+
+function Assert-StorePatched([string]$Assets, [string]$Label) {
+    $t = Read-Utf8 (Join-Path $Assets $StoreName)
+    Assert-True ($t.Contains('import("./ru-RU.js")')) ($Label + ': import ru-RU in store')
+    $list = [regex]::Match($t, '\[`en`,`de`,`fr`[^\]]*\]')
+    Assert-True ($list.Success -and $list.Value.Contains('`ru`')) ($Label + ': ru in language list')
+    $map = [regex]::Match($t, '\{en:`common\.language\.english`,fr:[^}]*\}')
+    Assert-True ($map.Success -and $map.Value.Contains('ru:`common.language.russian`')) ($Label + ': ru label map')
+    Assert-True ($t.Contains('"common.language.russian":`' + [char]0x0420 + [char]0x0443 + [char]0x0441 + [char]0x0441 + [char]0x043A + [char]0x0438 + [char]0x0439 + '`')) ($Label + ': Russian label in base dictionary')
+    Assert-True ($t.Contains('if(t2===`ru`||t2.startsWith(`ru-`))return`ru`;')) ($Label + ': ru locale detection')
+}
 
 function New-FakeApp([string]$Dir) {
     $assets = Join-Path $Dir 'resources\web-dist\assets'
@@ -163,7 +207,7 @@ Assert-True ($agentsMd.Contains('token-budget')) 'AGENTS.md contains token-budge
 Assert-File (Join-Path $oc 'output-style.md') 'output-style.md installed'
 Assert-File (Join-Path $oc 'scripts\token-budget.ps1') 'token-budget script installed'
 Assert-File (Join-Path $oc 'scripts\Install-ClaudeLike.ps1') 'ClaudeLike installer script installed'
-Assert-True ((Get-ChildItem (Join-Path $oc 'commands') -Filter '*.md').Count -eq 14) 'commands installed without free/normal (no Ollama)'
+Assert-True ((Get-ChildItem (Join-Path $oc 'commands') -Filter '*.md').Count -eq 15) 'commands installed without free/normal (no Ollama)'
 Assert-NoFile (Join-Path $oc 'commands\free.md') 'no Ollama: free command not installed'
 Assert-NoFile (Join-Path $oc 'commands\normal.md') 'no Ollama: normal command not installed'
 Assert-NoFile (Join-Path $oc 'commands\review.md.bak-20261202-093846') 'backup files excluded from commands'
@@ -283,7 +327,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.14')) 'installed README mentions version 1.2.14'
+Assert-True ($setupReadme.Contains('1.2.15')) 'installed README mentions version 1.2.15'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -452,6 +496,50 @@ try {
 finally {
     if ($lockedProc -and -not $lockedProc.HasExited) { Stop-Process -Id $lockedProc.Id -Force -ErrorAction SilentlyContinue }
 }
+
+# ---------- Test 3c: OpenChamber 2.12+ layout (store-*.js + penDragRelay-*.js) ----------
+Write-Host 'Test 3c: OpenChamber 2.12+ localization layout...'
+$p212 = Join-Path $Base 'profile-212'
+$app212 = Join-Path $Base 'app-212'
+$assets212 = New-FakeApp212 $app212
+$log212 = Join-Path $Base 'install-212.log'
+$code = Invoke-Setup $p212 $app212 $log212 'ru'
+Assert-True ($code -eq 0) "2.12 ru install exit code 0 (got $code)"
+$log212Text = Read-Utf8 $log212
+Assert-True ($log212Text -notmatch '\[!\]') '2.12 ru install has no warnings'
+Assert-StorePatched $assets212 '2.12 fresh store'
+$pen212Text = Read-Utf8 (Join-Path $assets212 $Pen212Name)
+Assert-True ($pen212Text.Contains('import("./ru-flavor.js")') -and $pen212Text.Contains('ru:()=>')) '2.12 fresh penDragRelay: ru-flavor loader connected'
+Assert-File (Join-Path $assets212 'ru-RU.js') '2.12: ru-RU.js copied'
+Assert-File (Join-Path $assets212 'ru-flavor.js') '2.12: ru-flavor.js copied'
+$kit212 = Join-Path $p212 '.config\openchamber\ru-patch'
+$bdir212 = Join-Path $kit212 ("backup-auto\{0}" -f $StoreBase)
+Assert-File (Join-Path $bdir212 $StoreName) '2.12: versioned store backup created'
+Assert-File (Join-Path $bdir212 $Pen212Name) '2.12: versioned flavor loader backup created'
+Assert-True ((Get-FileHash -LiteralPath (Join-Path $bdir212 $StoreName) -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $StoreBackup -Algorithm SHA256).Hash) '2.12: store backup equals original'
+Assert-True ((Get-FileHash -LiteralPath (Join-Path $bdir212 $Pen212Name) -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Pen212Backup -Algorithm SHA256).Hash) '2.12: penDragRelay backup equals original'
+$ru212 = Read-Utf8 (Join-Path $assets212 'ru-RU.js')
+Assert-True ($ru212.Contains('"tour.welcome"') -and $ru212.Contains('"settings.machines.title"') -and $ru212.Contains('"workflows.panel.enable.title"')) '2.12: dictionary contains translated 2.12 keys'
+$code = Invoke-Setup $p212 $app212 $log212 'ru'
+Assert-True ($code -eq 0) '2.12 second ru run exit code 0'
+$log212Again = Read-Utf8 $log212
+Assert-True ($log212Again -notmatch '\[!\]') '2.12 second ru run has no warnings'
+Assert-True ($log212Again -match '\[=\].*store|\[=\].*ru-RU|\[=\].*ru-flavor') '2.12 second ru run reports already patched points'
+
+# Watcher end-to-end on the 2.12 layout.
+$watchLog212 = Join-Path $kit212 'auto-apply.log'
+$watchProc212 = Start-Process -FilePath $nodeExe -ArgumentList @((Join-Path $kit212 'watch-ru.js')) -WorkingDirectory $kit212 -WindowStyle Hidden -PassThru
+Start-Sleep -Seconds 2
+Assert-True ((Read-Utf8 $watchLog212).Contains($assets212)) '2.12 watcher log mentions assets path'
+Copy-Item -LiteralPath $StoreBackup -Destination (Join-Path $assets212 $StoreName) -Force
+Copy-Item -LiteralPath $Pen212Backup -Destination (Join-Path $assets212 $Pen212Name) -Force
+Start-Sleep -Seconds 3
+Assert-StorePatched $assets212 '2.12 watcher reapplied store'
+Assert-True ((Read-Utf8 (Join-Path $assets212 $Pen212Name)).Contains('import("./ru-flavor.js")')) '2.12 watcher reapplied flavor loader'
+$watcher212Pid = [int](Read-Utf8 (Join-Path $kit212 'watch-ru.pid')).Trim()
+Stop-Process -Id $watcher212Pid -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $watchProc212.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
 
 # ---------- Test 4: provider API connection + cost optimization ----------
 Write-Host 'Test 4: provider API mock + optimization...'
