@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.18. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.19. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.18.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.19.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -344,7 +344,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.18')) 'installed README mentions version 1.2.18'
+Assert-True ($setupReadme.Contains('1.2.19')) 'installed README mentions version 1.2.19'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -355,6 +355,56 @@ Assert-True ($log2 -notmatch '\[!\]') 'second ru run has no warnings'
 Assert-True ($log2 -match '\[=\]') 'second ru run reports already patched points'
 Assert-True ((Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash -eq $katexBackupHash) 'versioned backup untouched on second run'
 Assert-NoFile (Join-Path $kit 'watch-ru.pid') 'stale pid file cleaned by second run'
+
+# ---------- Test 1b: no GPU -> Strata provider must not be integrated ----------
+Write-Host 'Test 1b: no GPU skips Strata provider integration and cleans Strata config...'
+$ng = Join-Path $Base 'no-gpu-profile'
+$ngApp = Join-Path $Base 'no-gpu-app'
+$null = New-FakeApp $ngApp
+$ngOc = Join-Path $ng '.config\opencode'
+$ngOch = Join-Path $ng '.config\openchamber'
+New-Item -ItemType Directory -Force -Path $ngOc, $ngOch | Out-Null
+Write-Utf8NoBom (Join-Path $ngOc 'opencode.json') @'
+{
+  "model": "deepseek/deepseek-flash",
+  "small_model": "strata/inkling-2-mini-sq-15",
+  "provider": { "deepseek": { "options": { "apiKey": "sk-existing-1234567890" } } },
+  "providers": { "strata": { "package": "@opencode/ai/providers/openai-compatible", "name": "Strata (local)", "settings": { "baseURL": "http://127.0.0.1:8090/v1", "apiKey": "strata-local" }, "models": { "inkling-2-mini-sq-15": { "name": "Inkling-2-Mini (Strata, local)", "type": "chat" } } } },
+  "agents": {
+    "local": { "model": "strata/inkling-2-mini-sq-15" },
+    "free": { "model": "strata/inkling-2-mini-sq-15" },
+    "worker": { "model": "strata/inkling-2-mini-sq-15" },
+    "chat": { "model": "strata/inkling-2-mini-sq-15" },
+    "docs": { "model": "strata/inkling-2-mini-sq-15" }
+  }
+}
+'@
+Write-Utf8NoBom (Join-Path $ngOch 'settings.json') '{"smallModelUseDefault":false,"smallModelOverride":"strata/inkling-2-mini-sq-15"}'
+Write-Utf8NoBom (Join-Path $ngOch 'preferences.json') '{"version":1,"fields":{"smallModelOverride":{"updatedAt":1,"value":"strata/inkling-2-mini-sq-15"}}}'
+$ngLog = Join-Path $Base 'no-gpu.log'
+$env:OPENCHAMBER_NO_GPU = '1'
+try {
+    $code = Invoke-Setup $ng $ngApp $ngLog 'config,strata' @('/skip-api')
+} finally {
+    Remove-Item Env:\OPENCHAMBER_NO_GPU -ErrorAction SilentlyContinue
+}
+Assert-True ($code -eq 0) "no-GPU install exit code 0 (got $code)"
+$ngLogText = Read-Utf8 $ngLog
+Assert-True ($ngLogText.Contains('Strata')) 'no-GPU log mentions Strata check'
+Assert-True (-not $ngLogText.Contains('qwen3.8-flash-next')) 'no-GPU log has no Strata model recommendation'
+Assert-True (-not $ngLogText.Contains('--no-tui')) 'no-GPU log has no Strata launch command'
+$ngCfgText = Read-Utf8 (Join-Path $ngOc 'opencode.json')
+Assert-True (-not $ngCfgText.Contains('strata/')) 'no-GPU opencode.json has no strata model references'
+$ngCfg = $ngCfgText | ConvertFrom-Json
+Assert-True (-not ($ngCfg.PSObject.Properties.Name -contains 'providers')) 'no-GPU: providers block removed when only Strata was there'
+Assert-True ($ngCfg.small_model -eq 'deepseek/deepseek-flash') 'no-GPU: small_model falls back to main model'
+Assert-True ($ngCfg.agents.PSObject.Properties.Name -notcontains 'local' -and $ngCfg.agents.PSObject.Properties.Name -notcontains 'free' -and $ngCfg.agents.PSObject.Properties.Name -notcontains 'worker') 'no-GPU: local/free/worker agents removed'
+Assert-True ($ngCfg.agents.chat.model -eq 'deepseek/deepseek-flash#low' -and $ngCfg.agents.docs.model -eq 'deepseek/deepseek-flash#none') 'no-GPU: small agents routed to DeepSeek instead of Strata'
+Assert-NoFile (Join-Path $ngOc 'STRATA.md') 'no-GPU: STRATA.md not written'
+$ngSet = (Read-Utf8 (Join-Path $ngOch 'settings.json')) | ConvertFrom-Json
+Assert-True ($ngSet.smallModelOverride -eq 'deepseek/deepseek-flash') 'no-GPU: OpenChamber settings small model reset from Strata'
+$ngPrefs = (Read-Utf8 (Join-Path $ngOch 'preferences.json')) | ConvertFrom-Json
+Assert-True ($ngPrefs.fields.smallModelOverride.value -eq 'deepseek/deepseek-flash') 'no-GPU: OpenChamber preferences small model reset from Strata'
 
 # ---------- Test 2: merge with existing config, Strata recommendation ----------
 Write-Host 'Test 2: merge with existing setup, legacy Ollama cleanup + Strata...'

@@ -464,6 +464,17 @@ namespace OpenChamberAgentSetup
             return max;
         }
 
+        public bool HasStrataGpu()
+        {
+            foreach (StrataGpu g in Gpus)
+            {
+                if (g.Backend.StartsWith("NVIDIA", StringComparison.OrdinalIgnoreCase)
+                    || g.Backend.StartsWith("AMD", StringComparison.OrdinalIgnoreCase)
+                    || g.Backend.StartsWith("Intel Arc", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
         public string GpuSummary()
         {
             if (Gpus.Count == 0) return "не найдена";
@@ -522,6 +533,7 @@ namespace OpenChamberAgentSetup
     public class StrataAssessment
     {
         public StrataHardware Hardware;
+        public bool HasGpu;
         public string CliPath = "";
         public StrataRecommendation Running;
         public StrataRecommendation Planned;
@@ -847,6 +859,9 @@ namespace OpenChamberAgentSetup
             }
             catch { }
             if (hw.MaxFixedDriveFreeGb <= 0) hw.MaxFixedDriveFreeGb = hw.SystemDriveFreeGb;
+            // Тестовый хук: имитация ПК без видеокарты.
+            string simulateNoGpu = Environment.GetEnvironmentVariable("OPENCHAMBER_NO_GPU");
+            if (simulateNoGpu == "1" || string.Equals(simulateNoGpu, "true", StringComparison.OrdinalIgnoreCase)) hw.Gpus.Clear();
             return hw;
         }
 
@@ -916,6 +931,7 @@ namespace OpenChamberAgentSetup
 
         public static StrataRecommendation RecommendFromHardware(StrataHardware hw)
         {
+            if (!hw.HasStrataGpu()) return null;
             StrataRecommendation r = new StrataRecommendation();
             r.Source = "pc-analysis";
             double vram = hw.MaxVramGb();
@@ -1122,11 +1138,22 @@ namespace OpenChamberAgentSetup
             return null;
         }
 
+        public static bool HasStrataGpu(string root)
+        {
+            try { return CollectHardware(root).HasStrataGpu(); } catch { return false; }
+        }
+
         public static StrataAssessment Assess(string root)
         {
             StrataAssessment a = new StrataAssessment();
             try { a.Hardware = CollectHardware(root); } catch { a.Hardware = new StrataHardware(); }
+            a.HasGpu = a.Hardware.HasStrataGpu();
             a.CliPath = DetectCli(root);
+            if (!a.HasGpu)
+            {
+                // Strata работает только на поддерживаемой видеокарте: без неё интеграция не настраивается.
+                return a;
+            }
             if (a.CliPath.Length > 0)
             {
                 try { a.Running = GetRunningRecommendation(a.CliPath); } catch { }
@@ -1534,6 +1561,81 @@ namespace OpenChamberAgentSetup
             }
         }
 
+        private static bool ConfigHasStrata(Dictionary<string, object> cfg)
+        {
+            object obj;
+            Dictionary<string, object> providers = cfg.TryGetValue("providers", out obj) ? obj as Dictionary<string, object> : null;
+            if (providers != null && providers.ContainsKey("strata")) return true;
+            Dictionary<string, object> provider = cfg.TryGetValue("provider", out obj) ? obj as Dictionary<string, object> : null;
+            if (provider != null && provider.ContainsKey("strata")) return true;
+            string small = cfg.TryGetValue("small_model", out obj) ? obj as string : null;
+            if (!string.IsNullOrEmpty(small) && small.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) return true;
+            Dictionary<string, object> agents = cfg.TryGetValue("agents", out obj) ? obj as Dictionary<string, object> : null;
+            if (agents != null)
+            {
+                foreach (KeyValuePair<string, object> pair in agents)
+                {
+                    Dictionary<string, object> agent = pair.Value as Dictionary<string, object>;
+                    if (agent == null) continue;
+                    object modelObj;
+                    string model = agent.TryGetValue("model", out modelObj) ? modelObj as string : null;
+                    if (!string.IsNullOrEmpty(model) && model.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static void StripStrataFromConfig(Dictionary<string, object> cfg)
+        {
+            object providersObj;
+            Dictionary<string, object> providers = null;
+            if (cfg.TryGetValue("providers", out providersObj)) providers = providersObj as Dictionary<string, object>;
+            if (providers != null && providers.ContainsKey("strata"))
+            {
+                providers.Remove("strata");
+                if (providers.Count == 0) cfg.Remove("providers");
+            }
+            object providerObj;
+            Dictionary<string, object> provider = null;
+            if (cfg.TryGetValue("provider", out providerObj)) provider = providerObj as Dictionary<string, object>;
+            if (provider != null && provider.ContainsKey("strata")) provider.Remove("strata");
+            string mainModel = cfg.ContainsKey("model") ? cfg["model"] as string : null;
+            if (string.IsNullOrEmpty(mainModel) || mainModel.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) mainModel = "deepseek/deepseek-flash";
+            string small = cfg.ContainsKey("small_model") ? cfg["small_model"] as string : null;
+            if (!string.IsNullOrEmpty(small) && small.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) cfg["small_model"] = mainModel;
+            object agentsObj;
+            Dictionary<string, object> agents = null;
+            if (cfg.TryGetValue("agents", out agentsObj)) agents = agentsObj as Dictionary<string, object>;
+            if (agents == null) return;
+            bool deepseek = mainModel.StartsWith("deepseek/deepseek-flash", StringComparison.OrdinalIgnoreCase);
+            List<string> removeAgents = new List<string>();
+            foreach (KeyValuePair<string, object> pair in agents)
+            {
+                Dictionary<string, object> agent = pair.Value as Dictionary<string, object>;
+                if (agent == null) continue;
+                object modelObj;
+                string model = agent.TryGetValue("model", out modelObj) ? modelObj as string : null;
+                if (string.IsNullOrEmpty(model) || !model.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) continue;
+                if (pair.Key.Equals("worker", StringComparison.OrdinalIgnoreCase) || pair.Key.Equals("local", StringComparison.OrdinalIgnoreCase) || pair.Key.Equals("free", StringComparison.OrdinalIgnoreCase))
+                {
+                    removeAgents.Add(pair.Key);
+                    continue;
+                }
+                if (deepseek)
+                {
+                    if (pair.Key.Equals("docs", StringComparison.OrdinalIgnoreCase) || pair.Key.Equals("compaction", StringComparison.OrdinalIgnoreCase) || pair.Key.Equals("summary", StringComparison.OrdinalIgnoreCase))
+                        agent["model"] = "deepseek/deepseek-flash#none";
+                    else
+                        agent["model"] = "deepseek/deepseek-flash#low";
+                }
+                else
+                {
+                    agent["model"] = mainModel;
+                }
+            }
+            foreach (string name in removeAgents) agents.Remove(name);
+        }
+
         private static string GetStrataModelId(Dictionary<string, object> cfg)
         {
             object providersObj;
@@ -1586,7 +1688,14 @@ namespace OpenChamberAgentSetup
             if (existed) BackupFile(configPath, "opencode/opencode.json");
             Json.Merge(target, template);
             RemoveOllamaFromConfig(target);
+            bool strataGpu = StrataPlanner.HasStrataGpu(root);
+            if (!strataGpu) StripStrataFromConfig(target);
             Json.SaveObject(configPath, target);
+            if (!strataGpu)
+            {
+                Log("[=] Видеокарта не найдена — интеграция Strata исключена из конфигурации (провайдер strata не настраивается)");
+                CleanStrataOverrides(target.ContainsKey("model") ? target["model"] as string : null);
+            }
 
             Log("AGENTS.md, output-style.md установлены");
             Log("Команд: " + commands + ", стилей ответа: " + styles + ", плагинов: " + plugins + ", скриптов: " + scripts);
@@ -2927,6 +3036,73 @@ namespace OpenChamberAgentSetup
             Json.SaveObject(prefsPath, prefs);
         }
 
+        private void CleanStrataOverrides(string fallbackModel)
+        {
+            if (string.IsNullOrEmpty(fallbackModel) || fallbackModel.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) fallbackModel = "deepseek/deepseek-flash";
+            Directory.CreateDirectory(openchamberDir);
+            long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            string settingsPath = Path.Combine(openchamberDir, "settings.json");
+            if (File.Exists(settingsPath))
+            {
+                Dictionary<string, object> settings = Json.ParseObject(settingsPath);
+                object obj;
+                string cur = settings.TryGetValue("smallModelOverride", out obj) ? obj as string : null;
+                if (!string.IsNullOrEmpty(cur) && cur.StartsWith("strata/", StringComparison.OrdinalIgnoreCase))
+                {
+                    BackupFile(settingsPath, "openchamber/settings.json");
+                    settings["smallModelUseDefault"] = false;
+                    settings["smallModelOverride"] = fallbackModel;
+                    Json.SaveObject(settingsPath, settings);
+                }
+            }
+            string prefsPath = Path.Combine(openchamberDir, "preferences.json");
+            if (File.Exists(prefsPath))
+            {
+                Dictionary<string, object> prefs = Json.ParseObject(prefsPath);
+                Dictionary<string, object> fields = GetOrCreateDict(prefs, "fields");
+                string cur = null;
+                object fieldObj;
+                if (fields.TryGetValue("smallModelOverride", out fieldObj))
+                {
+                    Dictionary<string, object> field = fieldObj as Dictionary<string, object>;
+                    if (field != null)
+                    {
+                        object valueObj;
+                        if (field.TryGetValue("value", out valueObj)) cur = valueObj as string;
+                    }
+                }
+                if (!string.IsNullOrEmpty(cur) && cur.StartsWith("strata/", StringComparison.OrdinalIgnoreCase))
+                {
+                    BackupFile(prefsPath, "openchamber/preferences.json");
+                    fields["smallModelUseDefault"] = MakePreferenceValue(false, nowMs);
+                    fields["smallModelOverride"] = MakePreferenceValue(fallbackModel, nowMs);
+                    Json.SaveObject(prefsPath, prefs);
+                }
+            }
+        }
+
+        private void RemoveStrataIntegration(string fallbackModel)
+        {
+            string configPath = Path.Combine(opencodeDir, "opencode.json");
+            if (File.Exists(configPath))
+            {
+                Dictionary<string, object> cfg = Json.ParseObject(configPath);
+                if (ConfigHasStrata(cfg))
+                {
+                    BackupFile(configPath, "opencode/opencode.json");
+                    StripStrataFromConfig(cfg);
+                    if (string.IsNullOrEmpty(fallbackModel) && cfg.ContainsKey("model")) fallbackModel = cfg["model"] as string;
+                    Json.SaveObject(configPath, cfg);
+                    Log("[OK] Конфигурация OpenCode очищена от Strata (видеокарта не найдена: провайдер strata не настраивается)");
+                }
+                else if (string.IsNullOrEmpty(fallbackModel) && cfg.ContainsKey("model"))
+                {
+                    fallbackModel = cfg["model"] as string;
+                }
+            }
+            CleanStrataOverrides(fallbackModel);
+        }
+
         private void UpdateSmallModelOverride(string smallModel)
         {
             Directory.CreateDirectory(openchamberDir);
@@ -2996,10 +3172,12 @@ namespace OpenChamberAgentSetup
             string configPath = Path.Combine(opencodeDir, "opencode.json");
             bool existed = File.Exists(configPath);
             Dictionary<string, object> cfg = existed ? Json.ParseObject(configPath) : new Dictionary<string, object>();
+            bool strataGpu = StrataPlanner.HasStrataGpu(root);
+            if (!strataGpu && ConfigHasStrata(cfg)) StripStrataFromConfig(cfg);
             bool hasDeepSeek = newlyConfirmed.Contains("deepseek", StringComparer.OrdinalIgnoreCase) || ConfigHasProviderKey(cfg, "deepseek") || ProviderConnectedInDb("deepseek");
             bool hasXai = newlyConfirmed.Contains("xai", StringComparer.OrdinalIgnoreCase) || ConfigHasProviderKey(cfg, "xai") || ProviderConnectedInDb("xai");
             bool hasOpenai = newlyConfirmed.Contains("openai", StringComparer.OrdinalIgnoreCase) || ConfigHasProviderKey(cfg, "openai") || ProviderConnectedInDb("openai");
-            string strataModel = GetStrataModelId(cfg);
+            string strataModel = strataGpu ? GetStrataModelId(cfg) : "";
             bool hasStrata = !string.IsNullOrEmpty(strataModel);
             if (!hasDeepSeek && !hasXai && !hasOpenai)
             {
@@ -3091,6 +3269,12 @@ namespace OpenChamberAgentSetup
             StrataAssessment assessment = StrataPlanner.Assess(root);
             StrataHardware hw = assessment.Hardware;
             Log("Анализ ПК для Strata: " + hw.Summary());
+            if (!assessment.HasGpu)
+            {
+                Log("[=] Видеокарта не найдена (или не поддерживается Strata) — интеграция Strata пропущена: провайдер strata не настраивается, так как Strata работает только с видеокартой.");
+                RemoveStrataIntegration(null);
+                return;
+            }
             if (assessment.CliPath.Length > 0)
             {
                 Log("Strata Terminal найден: " + assessment.CliPath);
@@ -3323,8 +3507,31 @@ namespace OpenChamberAgentSetup
             {
                 StrataAssessment a = StrataPlanner.Assess(RootDir);
                 StrataHardware hw = a.Hardware;
-                string text = "Анализ ПК: ОЗУ " + hw.RamGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ, GPU: " + hw.GpuSummary()
+                CheckBox cb;
+                bool hasCb = checks.TryGetValue("strata", out cb);
+                string baseText = "Анализ ПК: ОЗУ " + hw.RamGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ, GPU: " + hw.GpuSummary()
                     + ", свободно на " + hw.SystemDrive + " " + hw.SystemDriveFreeGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ";
+                if (!a.HasGpu)
+                {
+                    if (hasCb)
+                    {
+                        cb.Enabled = false;
+                        cb.Checked = false;
+                        cb.ForeColor = Muted;
+                        cb.Text = "Локальные модели Strata — недоступно: видеокарта не найдена (провайдер strata не интегрируется)";
+                    }
+                    strataInfoLabel.Text = baseText + Environment.NewLine + "Видеокарта не найдена — интеграция Strata не выполняется: провайдер strata работает только с видеокартой.";
+                    strataInfoLabel.ForeColor = WarnColor;
+                    return;
+                }
+                if (hasCb)
+                {
+                    cb.Enabled = true;
+                    cb.Checked = true;
+                    cb.ForeColor = Ink;
+                    cb.Text = "Локальные модели Strata — анализ ПК, рекомендация модели и настройка провайдера strata";
+                }
+                string text = baseText;
                 if (a.Planned != null)
                 {
                     text += Environment.NewLine + "Рекомендация Strata: " + a.Planned.Title + " (" + a.Planned.ContextLabel + ")";
@@ -3382,7 +3589,7 @@ namespace OpenChamberAgentSetup
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.18";
+            badge.Text = "v1.2.19";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;

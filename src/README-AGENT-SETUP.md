@@ -1,6 +1,6 @@
 # Доработки агента OpenChamber
 
-Установлено установщиком **OpenChamber Agent Setup 1.2.18**.
+Установлено установщиком **OpenChamber Agent Setup 1.2.19**.
 
 ## Что установлено
 
@@ -12,7 +12,7 @@
 | Расширения | `%USERPROFILE%\.config\openchamber\extensions` | `files-nav` (файловая панель), `deepseek-usage`, `openai-usage` 0.2.4 (расход OpenAI: Admin API по данным кабинета через прокси из окружения или системный прокси Windows + запасной расчёт по локальной базе OpenCode; при ошибке Admin API в карточке видна строка «Admin API» с HTTP-статусом и сокращённым текстом ответа OpenAI), `xai-usage`, `openchamber-nvitop` (монитор GPU) |
 | CUA Driver | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`, `%USERPROFILE%\.cua-driver\skills\cua-driver` | `cua-driver.exe`, `cua-driver-uia.exe`, `cua-cursor-theme.exe`, навык CUA; MCP-сервер `cua-driver` прописан в `opencode.json` с путём под текущий профиль |
 | Русская локализация | `%USERPROFILE%\.config\openchamber\ru-patch` | `ru-RU.js` (12 454 ключа, все строки 2.12.0), `ru-flavor.js`, `reapply.js`, `native-ru.js`, `watch-ru.js`, `autostart.js`, команды установки/удаления; патч OpenChamber 2.10.1+ (проверено на 2.12.0: словарь, список языков, подпись «Русский», определение локали, загрузчик `ru-flavor.js`; в 2.12+ правится `store-*.js` и `penDragRelay-*.js`, в старых сборках — `katex.min-*.js`, `index-*.js` с картой локалей) и перевод нативного меню Electron в `resources\app.asar` (главное меню, трей, контекстные меню, диалоги; оригинал — в `backup-auto\app.asar\app.asar`) и сторож автообновления в автозагрузке |
-| Локальные модели Strata | `%USERPROFILE%\.config\opencode\opencode.json` (`providers.strata`), `%USERPROFILE%\.config\opencode\STRATA.md` | анализ ПК (CPU, ОЗУ, GPU/VRAM, свободное место), рекомендация модели Strata и настройка провайдера `strata` для рекомендованной или уже запущенной модели; локальные агенты (`worker`, `local`, `free`, `chat`, `control`, `tester`, `researcher`, `explore`, `docs`, `compaction`, `summary`) и `small_model` переводятся на `strata/<модель>`. Ollama удалена из установщика (Ollama-файлы, `mode-switch` и команда `free` не устанавливаются, legacy `providers.ollama` вычищается). Сам Strata Terminal и веса моделей нужно установить отдельно: https://github.com/Niko1221/Strata |
+| Локальные модели Strata | `%USERPROFILE%\.config\opencode\opencode.json` (`providers.strata`), `%USERPROFILE%\.config\opencode\STRATA.md` | анализ ПК (CPU, ОЗУ, GPU/VRAM, свободное место) и проверка наличия поддерживаемой видеокарты (NVIDIA/AMD/Intel Arc); **только при наличии видеокарты** — рекомендация модели Strata и настройка провайдера `strata` для рекомендованной или уже запущенной модели (без видеокарты провайдер `strata` не интегрируется, `STRATA.md` не создаётся, Strata-ссылки вычищаются из `opencode.json`); локальные агенты (`worker`, `local`, `free`, `chat`, `control`, `tester`, `researcher`, `explore`, `docs`, `compaction`, `summary`) и `small_model` переводятся на `strata/<модель>`. Ollama удалена из установщика (Ollama-файлы, `mode-switch` и команда `free` не устанавливаются, legacy `providers.ollama` вычищается). Сам Strata Terminal и веса моделей нужно установить отдельно: https://github.com/Niko1221/Strata |
 
 ## Подключение провайдеров по API
 
