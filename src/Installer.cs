@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -17,6 +18,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace OpenChamberAgentSetup
 {
@@ -58,8 +60,13 @@ namespace OpenChamberAgentSetup
         public static Dictionary<string, object> ParseObject(string path)
         {
             string text = File.ReadAllText(path, new UTF8Encoding(false));
+            return ParseText(text);
+        }
+
+        public static Dictionary<string, object> ParseText(string text)
+        {
             Dictionary<string, object> obj = Serializer.DeserializeObject(text) as Dictionary<string, object>;
-            if (obj == null) throw new InvalidOperationException("Некорректный JSON: " + path);
+            if (obj == null) throw new InvalidOperationException("Некорректный JSON");
             return obj;
         }
 
@@ -429,6 +436,709 @@ namespace OpenChamberAgentSetup
         }
     }
 
+    public class StrataGpu
+    {
+        public string Name = "";
+        public double VramGb;
+        public string Backend = "";
+    }
+
+    public class StrataHardware
+    {
+        public string CpuName = "";
+        public int Cores;
+        public int Threads;
+        public double RamGb;
+        public List<StrataGpu> Gpus = new List<StrataGpu>();
+        public double SystemDriveFreeGb;
+        public double MaxFixedDriveFreeGb;
+        public string SystemDrive = "C:";
+
+        public double MaxVramGb()
+        {
+            double max = 0;
+            foreach (StrataGpu g in Gpus)
+            {
+                if (g.VramGb > max) max = g.VramGb;
+            }
+            return max;
+        }
+
+        public string GpuSummary()
+        {
+            if (Gpus.Count == 0) return "не найдена";
+            List<string> parts = new List<string>();
+            Dictionary<string, int> counts = new Dictionary<string, int>();
+            foreach (StrataGpu g in Gpus)
+            {
+                string key = g.Name + " (" + VramGbText(g.VramGb) + ", " + g.Backend + ")";
+                int n;
+                counts.TryGetValue(key, out n);
+                counts[key] = n + 1;
+            }
+            foreach (KeyValuePair<string, int> pair in counts)
+            {
+                parts.Add(pair.Value > 1 ? pair.Key + " ×" + pair.Value : pair.Key);
+            }
+            return string.Join("; ", parts.ToArray());
+        }
+
+        public string VramGbText(double vram)
+        {
+            if (vram >= 1) return vram.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ";
+            return (vram * 1024).ToString("0", CultureInfo.InvariantCulture) + " МБ";
+        }
+
+        public string Summary()
+        {
+            string cpu = string.IsNullOrEmpty(CpuName) ? "неизвестно" : CpuName.Trim();
+            string cpuText = cpu + (Cores > 0 ? " (" + Cores + " ядер / " + Threads + " потоков)" : "");
+            return "CPU: " + cpuText
+                + "; ОЗУ: " + RamGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ"
+                + "; GPU: " + GpuSummary()
+                + "; свободно на " + SystemDrive + " " + SystemDriveFreeGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ"
+                + " (максимум на фиксированных дисках: " + MaxFixedDriveFreeGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ)";
+        }
+    }
+
+    public class StrataRecommendation
+    {
+        public string Source = "pc-analysis";
+        public string ModelId = "";
+        public string Title = "";
+        public string Family = "";
+        public string Model = "";
+        public int Context = 131072;
+        public string ContextLabel = "128k";
+        public string Vision = "cpu";
+        public string LaunchCommand = "";
+        public string DownloadText = "";
+        public string WarningText = "";
+        public string Url = "";
+        public bool Running;
+        public Dictionary<string, object> ProviderConfig;
+    }
+
+    public class StrataAssessment
+    {
+        public StrataHardware Hardware;
+        public string CliPath = "";
+        public StrataRecommendation Running;
+        public StrataRecommendation Planned;
+        public StrataRecommendation Chosen;
+    }
+
+    public static class StrataPlanner
+    {
+        private static Dictionary<string, object> Dict(params object[] pairs)
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            for (int i = 0; i + 1 < pairs.Length; i += 2) d[Convert.ToString(pairs[i])] = pairs[i + 1];
+            return d;
+        }
+
+        private static object GetValue(Dictionary<string, object> obj, string key)
+        {
+            object v;
+            if (obj != null && obj.TryGetValue(key, out v)) return v;
+            return null;
+        }
+
+        private static string GetString(Dictionary<string, object> obj, string key)
+        {
+            object v = GetValue(obj, key);
+            return v == null ? "" : Convert.ToString(v, CultureInfo.InvariantCulture);
+        }
+
+        private static int GetInt(Dictionary<string, object> obj, string key, int fallback)
+        {
+            object v = GetValue(obj, key);
+            if (v == null) return fallback;
+            try { return Convert.ToInt32(v, CultureInfo.InvariantCulture); } catch { return fallback; }
+        }
+
+        public static string DetectCli(string root)
+        {
+            List<string> candidates = new List<string>();
+            if (!string.IsNullOrEmpty(root))
+            {
+                candidates.Add(Path.Combine(root, "AppData", "Local", "Strata", "terminal", "current", "bin", "strata.cmd"));
+            }
+            string actualProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            bool realProfile = !string.IsNullOrEmpty(root) && string.Equals(Path.GetFullPath(root).TrimEnd('\\'), Path.GetFullPath(actualProfile).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            if (realProfile || string.IsNullOrEmpty(root))
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrEmpty(local)) candidates.Add(Path.Combine(local, "Strata", "terminal", "current", "bin", "strata.cmd"));
+                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (string raw in pathEnv.Split(';'))
+                {
+                    string dir = raw.Trim().Trim('"');
+                    if (dir.Length == 0) continue;
+                    try
+                    {
+                        candidates.Add(Path.Combine(dir, "strata.cmd"));
+                        candidates.Add(Path.Combine(dir, "strata.exe"));
+                        candidates.Add(Path.Combine(dir, "strata.bat"));
+                    }
+                    catch { }
+                }
+            }
+            foreach (string c in candidates)
+            {
+                try { if (File.Exists(c)) return c; } catch { }
+            }
+            return "";
+        }
+
+        public static string RunCli(string cliPath, string arguments, int timeoutMs)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo();
+            string quotedCli = "\"" + cliPath + "\"";
+            if (cliPath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || cliPath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+            {
+                psi.FileName = "cmd.exe";
+                psi.Arguments = "/d /s /c \"\"" + cliPath + "\" " + arguments + "\"";
+            }
+            else
+            {
+                psi.FileName = cliPath;
+                psi.Arguments = arguments;
+            }
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            try { psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8"; psi.EnvironmentVariables["PYTHONUTF8"] = "1"; } catch { }
+            using (Process p = new Process())
+            {
+                p.StartInfo = psi;
+                p.Start();
+                string stdout = p.StandardOutput.ReadToEnd();
+                string stderr = p.StandardError.ReadToEnd();
+                if (!p.WaitForExit(timeoutMs))
+                {
+                    try { p.Kill(); } catch { }
+                    throw new TimeoutException("strata " + arguments + " не ответил за " + (timeoutMs / 1000) + " с");
+                }
+                return (stdout + "\n" + stderr).Trim();
+            }
+        }
+
+        private static Dictionary<string, object> ParseCliJson(string output)
+        {
+            if (string.IsNullOrEmpty(output)) return null;
+            string trimmed = output.Trim();
+            int start = trimmed.IndexOf('{');
+            if (start < 0) return null;
+            int end = trimmed.LastIndexOf('}');
+            if (end <= start) return null;
+            string candidate = trimmed.Substring(start, end - start + 1);
+            // Some commands append human lines after the JSON; JSON itself may be multi-line.
+            try { return Json.ParseText(candidate); } catch { }
+            foreach (string line in trimmed.Split('\n'))
+            {
+                string l = line.Trim();
+                if (!l.StartsWith("{")) continue;
+                try { return Json.ParseText(l); } catch { }
+            }
+            return null;
+        }
+
+        public static StrataHardware CollectHardware(string root)
+        {
+            StrataHardware hw = new StrataHardware();
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name, NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor"))
+                {
+                    foreach (ManagementObject mo in s.Get())
+                    {
+                        hw.CpuName = Convert.ToString(mo["Name"] ?? "");
+                        try { hw.Cores = Convert.ToInt32(mo["NumberOfCores"]); } catch { }
+                        try { hw.Threads = Convert.ToInt32(mo["NumberOfLogicalProcessors"]); } catch { }
+                        break;
+                    }
+                }
+            }
+            catch { }
+            if (string.IsNullOrEmpty(hw.CpuName))
+            {
+                try
+                {
+                    object cpu = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString", null);
+                    if (cpu != null) hw.CpuName = Convert.ToString(cpu).Trim();
+                }
+                catch { }
+            }
+            if (hw.Threads <= 0) hw.Threads = Environment.ProcessorCount;
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem"))
+                {
+                    foreach (ManagementObject mo in s.Get())
+                    {
+                        hw.RamGb = Math.Round(Convert.ToDouble(mo["TotalPhysicalMemory"], CultureInfo.InvariantCulture) / 1073741824.0, 1);
+                        break;
+                    }
+                }
+            }
+            catch { }
+
+            List<string> wmiNames = new List<string>();
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name, AdapterRAM FROM Win32_VideoController"))
+                {
+                    foreach (ManagementObject mo in s.Get())
+                    {
+                        string name = Convert.ToString(mo["Name"] ?? "").Trim();
+                        if (name.Length == 0) continue;
+                        if (Regex.IsMatch(name, "(?i)Microsoft Basic|Remote Display|Remote Desktop|Virtual|VMware|VirtualBox|Hyper-V|Citrix|Parsec|Indirect Display|Mirror Driver|DameWare")) continue;
+                        wmiNames.Add(name);
+                        StrataGpu g = new StrataGpu();
+                        g.Name = name;
+                        try { g.VramGb = Math.Round(Convert.ToDouble(mo["AdapterRAM"], CultureInfo.InvariantCulture) / 1073741824.0, 2); } catch { }
+                        g.Backend = BackendForGpu(name);
+                        hw.Gpus.Add(g);
+                    }
+                }
+            }
+            catch { }
+
+            // nvidia-smi gives the real VRAM size (WMI AdapterRAM is capped at 4 GB).
+            bool nvidiaSmiUsed = false;
+            try
+            {
+                List<KeyValuePair<string, double>> smi = new List<KeyValuePair<string, double>>();
+                ProcessStartInfo psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total --format=csv,noheader,nounits");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string outText = p.StandardOutput.ReadToEnd();
+                    p.StandardError.ReadToEnd();
+                    if (p.WaitForExit(8000))
+                    {
+                        foreach (string raw in outText.Split('\n'))
+                        {
+                            string line = raw.Trim();
+                            if (line.Length == 0) continue;
+                            int comma = line.LastIndexOf(',');
+                            if (comma <= 0) continue;
+                            string gname = line.Substring(0, comma).Trim();
+                            double mib;
+                            if (double.TryParse(line.Substring(comma + 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out mib))
+                            {
+                                smi.Add(new KeyValuePair<string, double>(gname, Math.Round(mib / 1024.0, 1)));
+                            }
+                        }
+                    }
+                }
+                if (smi.Count > 0)
+                {
+                    List<StrataGpu> nvidiaWmi = new List<StrataGpu>();
+                    foreach (StrataGpu g in hw.Gpus) if (g.Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0) nvidiaWmi.Add(g);
+                    if (nvidiaWmi.Count == smi.Count)
+                    {
+                        for (int i = 0; i < smi.Count; i++)
+                        {
+                            nvidiaWmi[i].VramGb = smi[i].Value;
+                        }
+                        nvidiaSmiUsed = true;
+                    }
+                    else if (nvidiaWmi.Count == 0)
+                    {
+                        foreach (KeyValuePair<string, double> pair in smi)
+                        {
+                            StrataGpu g = new StrataGpu();
+                            g.Name = pair.Key;
+                            g.VramGb = pair.Value;
+                            g.Backend = BackendForGpu(pair.Key);
+                            hw.Gpus.Add(g);
+                        }
+                        nvidiaSmiUsed = true;
+                    }
+                }
+            }
+            catch { }
+
+            if (!nvidiaSmiUsed)
+            {
+                // Registry fallback for real VRAM.
+                try
+                {
+                    using (RegistryKey baseKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                    {
+                        if (baseKey != null)
+                        {
+                            foreach (string subName in baseKey.GetSubKeyNames())
+                            {
+                                if (!Regex.IsMatch(subName, "^[0-9]{4}$")) continue;
+                                try
+                                {
+                                    using (RegistryKey sub = baseKey.OpenSubKey(subName))
+                                    {
+                                        if (sub == null) continue;
+                                        string desc = Convert.ToString(sub.GetValue("DriverDesc") ?? "");
+                                        long bytes = 0;
+                                        object qw = sub.GetValue("HardwareInformation.qwMemorySize");
+                                        if (qw is long) bytes = (long)qw;
+                                        else if (qw is int) bytes = (uint)(int)qw;
+                                        else if (qw is byte[])
+                                        {
+                                            byte[] b = (byte[])qw;
+                                            if (b.Length >= 8) bytes = BitConverter.ToInt64(b, 0);
+                                        }
+                                        if (bytes <= 0)
+                                        {
+                                            object ms = sub.GetValue("HardwareInformation.MemorySize");
+                                            if (ms is byte[])
+                                            {
+                                                byte[] b = (byte[])ms;
+                                                if (b.Length >= 4)
+                                                {
+                                                    uint v = BitConverter.ToUInt32(b, 0);
+                                                    bytes = v;
+                                                }
+                                            }
+                                            else if (ms is int) bytes = (uint)(int)ms;
+                                        }
+                                        if (bytes <= 0 || desc.Length == 0) continue;
+                                        double gb = Math.Round(bytes / 1073741824.0, 1);
+                                        foreach (StrataGpu g in hw.Gpus)
+                                        {
+                                            if (g.Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 && desc.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 && g.VramGb <= 4.5)
+                                            {
+                                                g.VramGb = gb;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                foreach (DriveInfo d in DriveInfo.GetDrives())
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    double freeGb = Math.Round(d.AvailableFreeSpace / 1073741824.0, 1);
+                    if (freeGb > hw.MaxFixedDriveFreeGb) hw.MaxFixedDriveFreeGb = freeGb;
+                }
+                string sysRoot = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+                if (string.IsNullOrEmpty(sysRoot)) sysRoot = Path.GetPathRoot(Environment.SystemDirectory);
+                if (!string.IsNullOrEmpty(sysRoot))
+                {
+                    hw.SystemDrive = sysRoot.TrimEnd('\\');
+                    DriveInfo sd = new DriveInfo(sysRoot);
+                    if (sd.IsReady) hw.SystemDriveFreeGb = Math.Round(sd.AvailableFreeSpace / 1073741824.0, 1);
+                }
+            }
+            catch { }
+            if (hw.MaxFixedDriveFreeGb <= 0) hw.MaxFixedDriveFreeGb = hw.SystemDriveFreeGb;
+            return hw;
+        }
+
+        private static string BackendForGpu(string name)
+        {
+            if (Regex.IsMatch(name, "(?i)NVIDIA|GeForce|RTX|GTX|Quadro|Tesla")) return "NVIDIA CUDA";
+            if (Regex.IsMatch(name, "(?i)AMD|Radeon|Ryzen AI Max|Strix Halo")) return "AMD HIP";
+            if (Regex.IsMatch(name, "(?i)Intel.*Arc")) return "Intel Arc (SYCL, Linux)";
+            return "не поддерживается Strata";
+        }
+
+        public static Dictionary<string, object> BuildProviderConfig(string modelId, string title, int context, string vision)
+        {
+            int input = Math.Max(4096, context - 4096);
+            Dictionary<string, object> caps = new Dictionary<string, object>();
+            caps["tools"] = true;
+            caps["input"] = vision == "off" ? new string[] { "text" } : new string[] { "text", "image" };
+            caps["output"] = new string[] { "text" };
+            caps["reasoning"] = Dict("supported", true, "effort", new string[] { "low", "medium", "high" }, "toggle", true);
+            List<object> variants = new List<object>();
+            variants.Add(Dict("id", "low", "settings", Dict("reasoningEffort", "low"), "body", Dict("reasoning_budget_tokens", 2048)));
+            variants.Add(Dict("id", "none", "body", Dict("reasoning_effort", "none")));
+            variants.Add(Dict("id", "budget", "body", Dict("reasoning_budget_tokens", 4096)));
+            Dictionary<string, object> model = new Dictionary<string, object>();
+            model["name"] = title + " (Strata, local)";
+            model["type"] = "chat";
+            model["capabilities"] = caps;
+            model["compatibility"] = Dict("reasoningField", "reasoning_content");
+            model["variants"] = variants;
+            model["limit"] = Dict("context", context, "input", input, "output", 16384);
+            Dictionary<string, object> models = new Dictionary<string, object>();
+            models[modelId] = model;
+            Dictionary<string, object> provider = new Dictionary<string, object>();
+            provider["package"] = "@opencode/ai/providers/openai-compatible";
+            provider["name"] = "Strata (local)";
+            provider["settings"] = Dict("baseURL", "http://127.0.0.1:8080/v1", "apiKey", "strata-local");
+            provider["models"] = models;
+            return provider;
+        }
+
+        private static string ContextLabel(int tokens)
+        {
+            if (tokens >= 131072 && tokens < 262144) return "128k";
+            if (tokens >= 262144 && tokens < 524288) return "256k";
+            if (tokens >= 524288) return "512k";
+            if (tokens >= 65536) return "64k";
+            if (tokens >= 32768) return "32k";
+            return tokens.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static string ModelIdFor(string family, string model)
+        {
+            string fam = (family ?? "").Trim().ToLowerInvariant();
+            string m = (model ?? "").Trim().ToLowerInvariant();
+            string name;
+            if (fam == "qwen") name = "qwen3.8-flash-next";
+            else if (fam == "coder") name = "qwen3.8-flash-next-coder";
+            else if (fam == "unsloth") name = "qwen3.8-flash-next-unsloth";
+            else if (fam == "gyro") name = "qwen3.8-flash-next-gyro";
+            else if (fam == "swift") name = "swift-1.5";
+            else if (fam == "nvfp4") name = "qwen3.8-flash-next-nvfp4";
+            else if (fam == "qwen36") name = "qwen3.6-35b-a3b";
+            else if (fam == "ornith") name = "ornith-1.5-35b-a3b";
+            else name = fam;
+            return name + "-" + m;
+        }
+
+        public static StrataRecommendation RecommendFromHardware(StrataHardware hw)
+        {
+            StrataRecommendation r = new StrataRecommendation();
+            r.Source = "pc-analysis";
+            double vram = hw.MaxVramGb();
+            double effective = hw.RamGb + vram - 5.0;
+            string family, model, title;
+            int context = 131072;
+            string note = "";
+            if (effective >= 60.0)
+            {
+                family = "qwen"; model = "iq3_s"; title = "Qwen3.8-Flash-Next IQ3_S";
+            }
+            else if (effective >= 52.0)
+            {
+                family = "qwen"; model = "iq3_xxs"; title = "Qwen3.8-Flash-Next IQ3_XXS";
+            }
+            else if (effective >= 42.0)
+            {
+                family = "qwen"; model = "iq2_xs"; title = "Qwen3.8-Flash-Next IQ2_XS";
+            }
+            else if (effective >= 38.0)
+            {
+                family = "qwen"; model = "q2_0"; title = "Qwen3.8-Flash-Next Q2_0";
+            }
+            else if (vram >= 22.0)
+            {
+                family = "inkling-2-mini"; model = "sq-20"; title = "Inkling-2-Mini SQ-20";
+            }
+            else if (vram >= 15.0)
+            {
+                family = "inkling-2-mini"; model = "sq-15"; title = "Inkling-2-Mini SQ-15";
+            }
+            else if (vram >= 10.0)
+            {
+                family = "inkling-2-mini"; model = "sq-10"; title = "Inkling-2-Mini SQ-10";
+            }
+            else if (vram >= 4.0)
+            {
+                family = "inkling-2-mini"; model = "sq-10"; title = "Inkling-2-Mini SQ-10";
+                note = "Видеокарта меньше 12 ГБ: часть модели пойдёт через ОЗУ/SSD, скорость будет ниже.";
+            }
+            else if (hw.RamGb >= 32.0)
+            {
+                family = "qwen36"; model = "ud-q4_k_xl"; title = "Qwen3.6-35B-A3B UD-Q4_K_XL"; context = 65536;
+                note = "Поддерживаемая видеокарта не найдена: Strata сможет работать медленно через CPU/ОЗУ.";
+            }
+            else
+            {
+                family = "inkling-2-mini"; model = "sq-10"; title = "Inkling-2-Mini SQ-10";
+                note = "Поддерживаемая видеокарта (NVIDIA RTX/GTX 10+, AMD RDNA, Intel Arc) не найдена; возможен запуск только с выгрузкой в ОЗУ/SSD.";
+            }
+            r.Family = family;
+            r.Model = model;
+            r.Title = title;
+            r.ModelId = ModelIdFor(family, model);
+            r.Context = context;
+            r.ContextLabel = ContextLabel(context);
+            r.Vision = "cpu";
+            r.LaunchCommand = "strata launch --family " + family + " --model " + model + " --context " + r.ContextLabel + " --vision cpu --tune skip --access local --port 8080 --yes --no-tui";
+            double est = 0;
+            if (family == "qwen" && model == "iq3_s") est = 89.7;
+            else if (family == "qwen" && model == "iq3_xxs") est = 75.0;
+            else if (family == "qwen" && model == "iq2_xs") est = 65.0;
+            else if (family == "qwen" && model == "q2_0") est = 62.0;
+            else if (family == "inkling-2-mini" && model == "sq-20") est = 22.5;
+            else if (family == "inkling-2-mini" && model == "sq-15") est = 17.5;
+            else if (family == "inkling-2-mini" && model == "sq-10") est = 13.5;
+            else if (family == "qwen36") est = 30.0;
+            if (est > 0 && hw.MaxFixedDriveFreeGb > 0 && est > hw.MaxFixedDriveFreeGb)
+            {
+                note = (note.Length > 0 ? note + " " : "") + "Свободного места на диске (" + hw.MaxFixedDriveFreeGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ) может не хватить: нужно около " + est.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ.";
+            }
+            r.DownloadText = est > 0 ? "Ориентировочно около " + est.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ загрузки (модель, черновик и vision по умолчанию)." : "";
+            r.WarningText = note;
+            r.ProviderConfig = BuildProviderConfig(r.ModelId, r.Title, r.Context, r.Vision);
+            return r;
+        }
+
+        public static StrataRecommendation ParsePlanRecommendation(string output)
+        {
+            Dictionary<string, object> root = ParseCliJson(output);
+            if (root == null) return null;
+            if (!(GetValue(root, "ok") is bool) || !(bool)GetValue(root, "ok")) return null;
+            Dictionary<string, object> plan = GetValue(root, "plan") as Dictionary<string, object>;
+            if (plan == null) return null;
+            Dictionary<string, object> settings = GetValue(plan, "settings") as Dictionary<string, object>;
+            Dictionary<string, object> model = GetValue(plan, "model") as Dictionary<string, object>;
+            Dictionary<string, object> download = GetValue(plan, "download") as Dictionary<string, object>;
+            if (settings == null || model == null) return null;
+            string family = GetString(settings, "family");
+            string modelName = GetString(settings, "model");
+            if (string.IsNullOrEmpty(family) || string.IsNullOrEmpty(modelName)) return null;
+            StrataRecommendation r = new StrataRecommendation();
+            r.Source = "strata-plan";
+            r.Family = family;
+            r.Model = modelName;
+            r.Title = GetString(model, "title");
+            r.ModelId = ModelIdFor(family, modelName);
+            r.Context = GetInt(settings, "context", 131072);
+            r.ContextLabel = ContextLabel(r.Context);
+            r.Vision = GetString(settings, "vision");
+            if (string.IsNullOrEmpty(r.Vision)) r.Vision = "cpu";
+            string flags = GetString(plan, "flags");
+            if (flags.Length == 0) flags = "strata launch --family " + family + " --model " + modelName + " --context " + r.ContextLabel;
+            if (flags.IndexOf("--yes", StringComparison.OrdinalIgnoreCase) < 0) flags += " --yes";
+            if (flags.IndexOf("--no-tui", StringComparison.OrdinalIgnoreCase) < 0) flags += " --no-tui";
+            r.LaunchCommand = flags;
+            r.DownloadText = GetString(download, "text");
+            object warnsObj = GetValue(plan, "warnings");
+            IEnumerable warns = warnsObj as IEnumerable;
+            if (warns != null && !(warnsObj is string))
+            {
+                List<string> lines = new List<string>();
+                foreach (object w in warns) if (w != null) lines.Add(Convert.ToString(w));
+                r.WarningText = string.Join(" ", lines.ToArray());
+            }
+            r.ProviderConfig = BuildProviderConfig(r.ModelId, r.Title, r.Context, r.Vision);
+            return r;
+        }
+
+        public static StrataRecommendation GetPlanRecommendation(string cliPath)
+        {
+            if (string.IsNullOrEmpty(cliPath)) return null;
+            try
+            {
+                string output = RunCli(cliPath, "launch --plan --output json", 30000);
+                return ParsePlanRecommendation(output);
+            }
+            catch { return null; }
+        }
+
+        public static StrataRecommendation GetRunningRecommendation(string cliPath)
+        {
+            if (string.IsNullOrEmpty(cliPath)) return null;
+            try
+            {
+                string statusOut = RunCli(cliPath, "launch --status --output json", 10000);
+                Dictionary<string, object> status = ParseCliJson(statusOut);
+                if (status == null) return null;
+                object runningObj = GetValue(status, "running");
+                IEnumerable running = runningObj as IEnumerable;
+                if (running == null || runningObj is string) return null;
+                string url = "";
+                string state = "";
+                foreach (object item in running)
+                {
+                    Dictionary<string, object> row = item as Dictionary<string, object>;
+                    if (row == null) continue;
+                    string st = GetString(row, "state");
+                    string u = GetString(row, "url");
+                    if (u.Length > 0 && (st == "ready" || st == "loading" || st == "starting"))
+                    {
+                        url = u.TrimEnd('/');
+                        state = st;
+                        if (st == "ready") break;
+                    }
+                }
+                if (url.Length == 0) return null;
+                string connectOut = RunCli(cliPath, "connect opencode --url " + url.Replace("/v1", "") + "/v1 --output json", 15000);
+                Dictionary<string, object> conn = ParseCliJson(connectOut);
+                if (conn == null) return null;
+                object filesObj = GetValue(conn, "files");
+                IEnumerable files = filesObj as IEnumerable;
+                if (files == null) return null;
+                foreach (object fileObj in files)
+                {
+                    Dictionary<string, object> file = fileObj as Dictionary<string, object>;
+                    if (file == null) continue;
+                    string text = GetString(file, "text");
+                    if (text.Length == 0) continue;
+                    Dictionary<string, object> parsed = Json.ParseText(text);
+                    Dictionary<string, object> providers = GetValue(parsed, "providers") as Dictionary<string, object>;
+                    Dictionary<string, object> strata = providers == null ? null : GetValue(providers, "strata") as Dictionary<string, object>;
+                    if (strata == null) continue;
+                    StrataRecommendation r = new StrataRecommendation();
+                    r.Source = "strata-running";
+                    r.Running = true;
+                    r.ProviderConfig = (Dictionary<string, object>)Json.Clone(strata);
+                    Dictionary<string, object> models = GetValue(strata, "models") as Dictionary<string, object>;
+                    if (models != null)
+                    {
+                        foreach (KeyValuePair<string, object> pair in models)
+                        {
+                            r.ModelId = pair.Key;
+                            Dictionary<string, object> m = pair.Value as Dictionary<string, object>;
+                            if (m != null)
+                            {
+                                r.Title = GetString(m, "name");
+                                Dictionary<string, object> limit = GetValue(m, "limit") as Dictionary<string, object>;
+                                if (limit != null) r.Context = GetInt(limit, "context", r.Context);
+                            }
+                            break;
+                        }
+                    }
+                    Dictionary<string, object> settings = GetValue(strata, "settings") as Dictionary<string, object>;
+                    if (settings != null) r.Url = GetString(settings, "baseURL");
+                    if (r.Title.EndsWith(" (Strata, local)", StringComparison.OrdinalIgnoreCase)) r.Title = r.Title.Substring(0, r.Title.Length - " (Strata, local)".Length);
+                    if (string.IsNullOrEmpty(r.Title)) r.Title = r.ModelId;
+                    r.ContextLabel = ContextLabel(r.Context);
+                    r.WarningText = state == "ready" ? "" : "Сервер Strata запущен, но модель ещё загружается (" + state + ").";
+                    return r;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static StrataAssessment Assess(string root)
+        {
+            StrataAssessment a = new StrataAssessment();
+            try { a.Hardware = CollectHardware(root); } catch { a.Hardware = new StrataHardware(); }
+            a.CliPath = DetectCli(root);
+            if (a.CliPath.Length > 0)
+            {
+                try { a.Running = GetRunningRecommendation(a.CliPath); } catch { }
+                try { a.Planned = GetPlanRecommendation(a.CliPath); } catch { }
+            }
+            if (a.Planned == null) a.Planned = RecommendFromHardware(a.Hardware);
+            a.Chosen = a.Running ?? a.Planned;
+            return a;
+        }
+    }
+
+
     public class InstallerEngine
     {
         public static bool IsOpenChamberRunning()
@@ -446,7 +1156,7 @@ namespace OpenChamberAgentSetup
             return false;
         }
 
-        public static readonly string[] ComponentOrder = { "config", "skills", "themes", "extensions", "cua", "ru", "ollama" };
+        public static readonly string[] ComponentOrder = { "config", "skills", "themes", "extensions", "cua", "ru", "strata" };
 
         private readonly InstallOptions options;
         private readonly Action<int, string> progress;
@@ -475,7 +1185,7 @@ namespace OpenChamberAgentSetup
                 case "extensions": return "Расширения OpenChamber";
                 case "cua": return "CUA Driver";
                 case "ru": return "Русская локализация";
-                case "ollama": return "Локальные модели Ollama";
+                case "strata": return "Локальные модели Strata";
                 default: return key;
             }
         }
@@ -600,7 +1310,7 @@ namespace OpenChamberAgentSetup
                             case "extensions": InstallExtensions(); break;
                             case "cua": InstallCua(); break;
                             case "ru": InstallRu(); break;
-                            case "ollama": InstallOllama(); break;
+                            case "strata": InstallStrata(); break;
                         }
                         result.Installed.Add(label);
                     }
@@ -785,33 +1495,7 @@ namespace OpenChamberAgentSetup
             return count;
         }
 
-        public static string DetectOllamaInstalled(string root)
-        {
-            List<string> candidates = new List<string>();
-            candidates.Add(Path.Combine(root, "AppData", "Local", "Programs", "Ollama", "ollama.exe"));
-            candidates.Add(Path.Combine(root, "AppData", "Local", "Ollama", "ollama.exe"));
-            string actualProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            bool realProfile = string.Equals(Path.GetFullPath(root).TrimEnd('\\'), Path.GetFullPath(actualProfile).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-            if (realProfile)
-            {
-                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (!string.IsNullOrEmpty(local)) candidates.Add(Path.Combine(local, "Programs", "Ollama", "ollama.exe"));
-                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-                foreach (string raw in pathEnv.Split(';'))
-                {
-                    string dir = raw.Trim().Trim('"');
-                    if (dir.Length == 0) continue;
-                    try { candidates.Add(Path.Combine(dir, "ollama.exe")); } catch { }
-                }
-            }
-            foreach (string candidate in candidates)
-            {
-                if (File.Exists(candidate)) return candidate;
-            }
-            return "";
-        }
-
-        private static void AdjustConfigForNoOllama(Dictionary<string, object> cfg)
+        private static void RemoveOllamaFromConfig(Dictionary<string, object> cfg)
         {
             object providersObj;
             Dictionary<string, object> providers = null;
@@ -821,15 +1505,25 @@ namespace OpenChamberAgentSetup
                 providers.Remove("ollama");
                 if (providers.Count == 0) cfg.Remove("providers");
             }
+            object providerObj;
+            Dictionary<string, object> provider = null;
+            if (cfg.TryGetValue("provider", out providerObj)) provider = providerObj as Dictionary<string, object>;
+            if (provider != null && provider.ContainsKey("ollama")) provider.Remove("ollama");
             object agentsObj;
             Dictionary<string, object> agents = null;
             if (cfg.TryGetValue("agents", out agentsObj)) agents = agentsObj as Dictionary<string, object>;
             if (agents != null)
             {
-                foreach (string localAgent in new string[] { "worker", "local", "free" })
+                List<string> removeAgents = new List<string>();
+                foreach (KeyValuePair<string, object> pair in agents)
                 {
-                    if (agents.ContainsKey(localAgent)) agents.Remove(localAgent);
+                    Dictionary<string, object> agent = pair.Value as Dictionary<string, object>;
+                    if (agent == null) continue;
+                    object modelObj;
+                    string model = agent.TryGetValue("model", out modelObj) ? modelObj as string : null;
+                    if (!string.IsNullOrEmpty(model) && model.StartsWith("ollama/", StringComparison.OrdinalIgnoreCase)) removeAgents.Add(pair.Key);
                 }
+                foreach (string name in removeAgents) agents.Remove(name);
             }
             string small = cfg.ContainsKey("small_model") ? cfg["small_model"] as string : null;
             if (!string.IsNullOrEmpty(small) && small.StartsWith("ollama/", StringComparison.OrdinalIgnoreCase))
@@ -840,26 +1534,48 @@ namespace OpenChamberAgentSetup
             }
         }
 
+        private static string GetStrataModelId(Dictionary<string, object> cfg)
+        {
+            object providersObj;
+            Dictionary<string, object> providers = null;
+            if (cfg.TryGetValue("providers", out providersObj)) providers = providersObj as Dictionary<string, object>;
+            if (providers != null && providers.ContainsKey("strata"))
+            {
+                Dictionary<string, object> strata = providers["strata"] as Dictionary<string, object>;
+                if (strata != null)
+                {
+                    object modelsObj;
+                    Dictionary<string, object> models = null;
+                    if (strata.TryGetValue("models", out modelsObj)) models = modelsObj as Dictionary<string, object>;
+                    if (models != null && models.Count > 0)
+                    {
+                        foreach (string key in models.Keys) return key;
+                    }
+                }
+            }
+            object smallObj;
+            string small = cfg.TryGetValue("small_model", out smallObj) ? smallObj as string : null;
+            if (!string.IsNullOrEmpty(small) && small.StartsWith("strata/", StringComparison.OrdinalIgnoreCase)) return small.Substring("strata/".Length);
+            return "";
+        }
+
         private void InstallConfig()
         {
             Directory.CreateDirectory(opencodeDir);
             string src = Path.Combine(payloadDir, "config");
-            bool ollamaInstalled = DetectOllamaInstalled(root).Length > 0;
-            if (!ollamaInstalled) Log("[=] Ollama не обнаружена — настройки локального ИИ исключены (провайдер ollama, локальные агенты, mode-switch, команды free/normal)");
 
             CopyFile(Path.Combine(src, "AGENTS.md"), Path.Combine(opencodeDir, "AGENTS.md"), true, true, "opencode/AGENTS.md");
             int commands = 0;
             foreach (string file in Directory.GetFiles(Path.Combine(src, "commands"), "*.md"))
             {
                 string name = Path.GetFileName(file);
-                if (!ollamaInstalled && (name.Equals("free.md", StringComparison.OrdinalIgnoreCase) || name.Equals("normal.md", StringComparison.OrdinalIgnoreCase))) continue;
+                if (name.Equals("free.md", StringComparison.OrdinalIgnoreCase)) continue;
                 CopyFile(file, Path.Combine(opencodeDir, "commands", name), true, true, "opencode/commands/" + name);
                 commands++;
             }
             CopyFile(Path.Combine(src, "output-style.md"), Path.Combine(opencodeDir, "output-style.md"), true, true, "opencode/output-style.md");
             int styles = CopyTree(Path.Combine(src, "output-styles"), Path.Combine(opencodeDir, "output-styles"), true, true, "opencode/output-styles", null);
-            int plugins = 0;
-            if (ollamaInstalled) plugins = CopyTree(Path.Combine(src, "plugins"), Path.Combine(opencodeDir, "plugins"), true, true, "opencode/plugins", null);
+            int plugins = CopyTree(Path.Combine(src, "plugins"), Path.Combine(opencodeDir, "plugins"), true, true, "opencode/plugins", null);
             int scripts = CopyTree(Path.Combine(src, "scripts"), Path.Combine(opencodeDir, "scripts"), true, true, "opencode/scripts", null);
 
             string templatePath = Path.Combine(src, "opencode.template.json");
@@ -869,7 +1585,7 @@ namespace OpenChamberAgentSetup
             Dictionary<string, object> target = existed ? Json.ParseObject(configPath) : new Dictionary<string, object>();
             if (existed) BackupFile(configPath, "opencode/opencode.json");
             Json.Merge(target, template);
-            if (!ollamaInstalled) AdjustConfigForNoOllama(target);
+            RemoveOllamaFromConfig(target);
             Json.SaveObject(configPath, target);
 
             Log("AGENTS.md, output-style.md установлены");
@@ -2211,6 +2927,70 @@ namespace OpenChamberAgentSetup
             Json.SaveObject(prefsPath, prefs);
         }
 
+        private void UpdateSmallModelOverride(string smallModel)
+        {
+            Directory.CreateDirectory(openchamberDir);
+            long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+
+            string settingsPath = Path.Combine(openchamberDir, "settings.json");
+            bool settingsExisted = File.Exists(settingsPath);
+            Dictionary<string, object> settings = settingsExisted ? Json.ParseObject(settingsPath) : new Dictionary<string, object>();
+            if (settingsExisted) BackupFile(settingsPath, "openchamber/settings.json");
+            settings["smallModelUseDefault"] = false;
+            settings["smallModelOverride"] = smallModel;
+            Json.SaveObject(settingsPath, settings);
+
+            string prefsPath = Path.Combine(openchamberDir, "preferences.json");
+            bool prefsExisted = File.Exists(prefsPath);
+            Dictionary<string, object> prefs = prefsExisted ? Json.ParseObject(prefsPath) : new Dictionary<string, object>();
+            if (prefsExisted) BackupFile(prefsPath, "openchamber/preferences.json");
+            if (!prefs.ContainsKey("version")) prefs["version"] = 1;
+            Dictionary<string, object> fields = GetOrCreateDict(prefs, "fields");
+            fields["smallModelUseDefault"] = MakePreferenceValue(false, nowMs);
+            fields["smallModelOverride"] = MakePreferenceValue(smallModel, nowMs);
+            Json.SaveObject(prefsPath, prefs);
+        }
+
+        private void WriteStrataReadme(StrataAssessment assessment, StrataRecommendation chosen, string strataRef)
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("# Strata — локальные модели для OpenChamber");
+                sb.AppendLine();
+                sb.AppendLine("Анализ ПК: " + assessment.Hardware.Summary());
+                sb.AppendLine();
+                if (assessment.Planned != null)
+                {
+                    sb.AppendLine("## Рекомендация для этого ПК");
+                    sb.AppendLine("- Модель: " + assessment.Planned.Title + " (`" + assessment.Planned.ModelId + "`), контекст " + assessment.Planned.ContextLabel);
+                    sb.AppendLine("- Загрузка: " + assessment.Planned.DownloadText);
+                    if (!string.IsNullOrEmpty(assessment.Planned.WarningText)) sb.AppendLine("- Пояснение: " + assessment.Planned.WarningText);
+                    sb.AppendLine("- Запуск: `" + assessment.Planned.LaunchCommand + "`");
+                    sb.AppendLine();
+                }
+                sb.AppendLine("## Текущая настройка OpenChamber");
+                sb.AppendLine("- Провайдер: `strata` → `" + strataRef + "`");
+                sb.AppendLine(chosen.Running ? "- Используется запущенный сервер: " + chosen.Url : "- Адрес по умолчанию: http://127.0.0.1:8080/v1");
+                sb.AppendLine();
+                if (assessment.CliPath.Length == 0)
+                {
+                    sb.AppendLine("## Установка Strata");
+                    sb.AppendLine("```powershell");
+                    sb.AppendLine("irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex");
+                    sb.AppendLine("```");
+                    sb.AppendLine("После установки откройте новый терминал и запустите модель командой выше (или `strata launch` в интерактивном режиме).");
+                    sb.AppendLine();
+                }
+                sb.AppendLine("Документация: https://github.com/Niko1221/Strata");
+                File.WriteAllText(Path.Combine(opencodeDir, "STRATA.md"), sb.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                Warn("Не удалось записать STRATA.md: " + ex.Message);
+            }
+        }
+
         private void OptimizeModels(List<string> newlyConfirmed)
         {
             string configPath = Path.Combine(opencodeDir, "opencode.json");
@@ -2219,7 +2999,8 @@ namespace OpenChamberAgentSetup
             bool hasDeepSeek = newlyConfirmed.Contains("deepseek", StringComparer.OrdinalIgnoreCase) || ConfigHasProviderKey(cfg, "deepseek") || ProviderConnectedInDb("deepseek");
             bool hasXai = newlyConfirmed.Contains("xai", StringComparer.OrdinalIgnoreCase) || ConfigHasProviderKey(cfg, "xai") || ProviderConnectedInDb("xai");
             bool hasOpenai = newlyConfirmed.Contains("openai", StringComparer.OrdinalIgnoreCase) || ConfigHasProviderKey(cfg, "openai") || ProviderConnectedInDb("openai");
-            bool hasOllama = DetectOllamaInstalled(root).Length > 0;
+            string strataModel = GetStrataModelId(cfg);
+            bool hasStrata = !string.IsNullOrEmpty(strataModel);
             if (!hasDeepSeek && !hasXai && !hasOpenai)
             {
                 Log("[=] Нет подтверждённых платных провайдеров — оптимизация моделей пропущена.");
@@ -2242,12 +3023,14 @@ namespace OpenChamberAgentSetup
                 mainModel = "xai/grok-4.20-0309-non-reasoning";
                 fallbackModel = null;
             }
-            string smallModel = hasOllama ? "ollama/qwen3-4b-local" : (hasOpenai ? "openai/gpt-6-luna-flex" : mainModel);
+            string strataRef = hasStrata ? "strata/" + strataModel : "";
+            string smallModel = hasStrata ? strataRef : (hasOpenai ? "openai/gpt-6-luna-flex" : mainModel);
 
             if (existed) BackupFile(configPath, "opencode/opencode.json");
             Directory.CreateDirectory(opencodeDir);
             cfg["model"] = mainModel;
             cfg["small_model"] = smallModel;
+            RemoveOllamaFromConfig(cfg);
             Dictionary<string, object> agents = GetOrCreateDict(cfg, "agents");
             string[] paidAgents = new string[] { "build", "plan", "general", "explore", "compaction", "summary", "normal", "chat", "control", "docs", "tester", "researcher", "reviewer", "architect", "security" };
             if (hasDeepSeek)
@@ -2259,69 +3042,109 @@ namespace OpenChamberAgentSetup
                     { "plan", "deepseek/deepseek-flash#high" },
                     { "general", "deepseek/deepseek-flash#high" },
                     { "normal", "deepseek/deepseek-flash#high" },
-                    { "chat", "deepseek/deepseek-flash#low" },
-                    { "control", "deepseek/deepseek-flash#low" },
-                    { "tester", "deepseek/deepseek-flash#low" },
-                    { "researcher", "deepseek/deepseek-flash#low" },
-                    { "explore", "deepseek/deepseek-flash#low" },
-                    { "docs", "deepseek/deepseek-flash#none" },
-                    { "compaction", "deepseek/deepseek-flash#none" },
-                    { "summary", "deepseek/deepseek-flash#none" },
                     { "reviewer", "deepseek/deepseek-flash#high" },
                     { "architect", "deepseek/deepseek-flash#max" },
                     { "security", "deepseek/deepseek-flash#max" }
                 };
                 foreach (KeyValuePair<string, string> route in routes) SetAgentModel(agents, route.Key, route.Value);
+                if (!hasStrata)
+                {
+                    routes = new Dictionary<string, string>
+                    {
+                        { "chat", "deepseek/deepseek-flash#low" },
+                        { "control", "deepseek/deepseek-flash#low" },
+                        { "tester", "deepseek/deepseek-flash#low" },
+                        { "researcher", "deepseek/deepseek-flash#low" },
+                        { "explore", "deepseek/deepseek-flash#low" },
+                        { "docs", "deepseek/deepseek-flash#none" },
+                        { "compaction", "deepseek/deepseek-flash#none" },
+                        { "summary", "deepseek/deepseek-flash#none" }
+                    };
+                    foreach (KeyValuePair<string, string> route in routes) SetAgentModel(agents, route.Key, route.Value);
+                }
             }
             else
             {
                 foreach (string name in paidAgents) SetAgentModel(agents, name, mainModel);
             }
-            if (hasOllama)
+            if (hasStrata)
             {
-                SetAgentModel(agents, "worker", "ollama/qwen3-4b-40k");
-                SetAgentModel(agents, "local", "ollama/qwen3-4b-local");
-                SetAgentModel(agents, "free", "ollama/qwen3-4b-uncensored");
-            }
-            else
-            {
+                foreach (string name in new string[] { "chat", "control", "tester", "researcher", "explore", "docs", "compaction", "summary" })
+                {
+                    if (agents.ContainsKey(name)) SetAgentModel(agents, name, strataRef);
+                }
                 foreach (string name in new string[] { "worker", "local", "free" })
                 {
-                    if (agents.ContainsKey(name)) agents.Remove(name);
-                }
-                object providersObj;
-                Dictionary<string, object> providers = null;
-                if (cfg.TryGetValue("providers", out providersObj)) providers = providersObj as Dictionary<string, object>;
-                if (providers != null && providers.ContainsKey("ollama"))
-                {
-                    providers.Remove("ollama");
-                    if (providers.Count == 0) cfg.Remove("providers");
+                    SetAgentModel(agents, name, strataRef);
                 }
             }
             Json.SaveObject(configPath, cfg);
             UpdateModelPreferences(mainModel, smallModel, fallbackModel, hasDeepSeek);
             Log("[OK] Оптимизация расхода: основная модель " + (hasDeepSeek ? "deepseek/deepseek-flash (high)" : mainModel) + "; мелкие задачи " + smallModel
-                + (hasDeepSeek ? "; ревью high, архитектура/безопасность max, простые агенты low/none" : "")
+                + (hasDeepSeek ? "; ревью high, архитектура/безопасность max" : "")
                 + (fallbackModel != null ? "; резерв " + fallbackModel : "; резерв не задан")
-                + (hasOllama ? "; локальный ИИ Ollama используется" : "; локальный ИИ не установлен"));
+                + (hasStrata ? "; локальный ИИ Strata: " + strataModel : "; локальный ИИ Strata не настроен"));
         }
 
-        private void InstallOllama()
+        private void InstallStrata()
         {
-            string detected = DetectOllamaInstalled(root);
-            if (detected.Length == 0)
+            StrataAssessment assessment = StrataPlanner.Assess(root);
+            StrataHardware hw = assessment.Hardware;
+            Log("Анализ ПК для Strata: " + hw.Summary());
+            if (assessment.CliPath.Length > 0)
             {
-                Log("[=] Ollama не обнаружена — компонент локальных моделей пропущен, настройки локального ИИ не устанавливаются.");
-                return;
+                Log("Strata Terminal найден: " + assessment.CliPath);
             }
-            Log("Ollama обнаружена: " + detected);
-            string src = Path.Combine(payloadDir, "ollama");
-            int files = CopyTree(src, Path.Combine(opencodeDir, "ollama"), true, true, "opencode/ollama", null);
-            Log("Файлы локальных моделей Ollama: " + files + " (Modelfile, лаунчеры, README; веса моделей не входят)");
-            string startupDir = Path.Combine(root, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
-            Directory.CreateDirectory(startupDir);
-            CopyFile(Path.Combine(src, "start-ollama.vbs"), Path.Combine(startupDir, "Ollama (local LLM).vbs"), true, true, "startup/Ollama (local LLM).vbs");
-            Log("Автозагрузка Ollama добавлена в Startup: Ollama (local LLM).vbs");
+            else
+            {
+                Log("[=] Strata Terminal не найден — рекомендация рассчитана по комплектующим ПК.");
+                Log("    Установка Strata (PowerShell): irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex");
+            }
+            if (assessment.Planned != null)
+            {
+                Log("Рекомендация Strata для этого ПК: " + assessment.Planned.Title + " (" + assessment.Planned.ModelId + "), контекст " + assessment.Planned.ContextLabel + "; " + assessment.Planned.DownloadText);
+                if (!string.IsNullOrEmpty(assessment.Planned.WarningText)) Log("    " + assessment.Planned.WarningText);
+                Log("    Запуск: " + assessment.Planned.LaunchCommand);
+            }
+            StrataRecommendation chosen = assessment.Chosen;
+            if (chosen == null) throw new InvalidOperationException("Не удалось определить модель Strata для этого ПК");
+            if (chosen.Running)
+            {
+                Log("Найден запущенный сервер Strata: " + chosen.Title + " (" + chosen.ModelId + ") — " + chosen.Url + "; используется его конфигурация.");
+                if (!string.IsNullOrEmpty(chosen.WarningText)) Log("    " + chosen.WarningText);
+            }
+            else
+            {
+                Log("Будет настроена локальная модель Strata: " + chosen.Title + " (" + chosen.ModelId + "), контекст " + chosen.ContextLabel + ", провайдер strata, URL http://127.0.0.1:8080/v1");
+            }
+            string strataRef = "strata/" + chosen.ModelId;
+            string configPath = Path.Combine(opencodeDir, "opencode.json");
+            bool existed = File.Exists(configPath);
+            Dictionary<string, object> cfg = existed ? Json.ParseObject(configPath) : new Dictionary<string, object>();
+            if (existed) BackupFile(configPath, "opencode/opencode.json");
+            Dictionary<string, object> providers = GetOrCreateDict(cfg, "providers");
+            Dictionary<string, object> providerCfg = chosen.ProviderConfig != null ? chosen.ProviderConfig : StrataPlanner.BuildProviderConfig(chosen.ModelId, chosen.Title, chosen.Context, chosen.Vision);
+            providers["strata"] = Json.Clone(providerCfg);
+            RemoveOllamaFromConfig(cfg);
+            cfg["small_model"] = strataRef;
+            Dictionary<string, object> agents = GetOrCreateDict(cfg, "agents");
+            foreach (string name in new string[] { "chat", "control", "tester", "researcher", "explore", "docs", "compaction", "summary" })
+            {
+                if (agents.ContainsKey(name)) SetAgentModel(agents, name, strataRef);
+            }
+            foreach (string name in new string[] { "worker", "local", "free" })
+            {
+                SetAgentModel(agents, name, strataRef);
+            }
+            Json.SaveObject(configPath, cfg);
+            UpdateSmallModelOverride(strataRef);
+            WriteStrataReadme(assessment, chosen, strataRef);
+            Log("[OK] Локальный ИИ Strata настроен: " + strataRef + " (провайдер providers.strata, агенты worker/local/free и мелкие задачи); small_model = " + strataRef);
+            if (!chosen.Running)
+            {
+                Log("    После установки Strata запустите рекомендованную модель: " + chosen.LaunchCommand);
+                Log("    Проверка сервера: strata launch --status; подключение OpenCode: strata connect opencode --check");
+            }
         }
 
         private static Dictionary<string, object> TryParseObject(string path)
@@ -2472,6 +3295,7 @@ namespace OpenChamberAgentSetup
         private readonly Dictionary<string, CheckBox> checks = new Dictionary<string, CheckBox>();
         private TextBox appPathBox;
         private Label appStatusLabel;
+        private Label strataInfoLabel;
         private ProgressBar progressBar;
         private Label statusLabel;
         private TextBox logBox;
@@ -2489,27 +3313,32 @@ namespace OpenChamberAgentSetup
             if (string.IsNullOrEmpty(detected)) detected = InstallerEngine.DetectAppBase(RootDir);
             appPathBox.Text = detected ?? "";
             UpdateAppStatus();
-            UpdateOllamaCheck();
+            UpdateStrataInfo();
         }
 
-        private void UpdateOllamaCheck()
+        private void UpdateStrataInfo()
         {
-            CheckBox cb;
-            if (!checks.TryGetValue("ollama", out cb)) return;
-            string ollama = InstallerEngine.DetectOllamaInstalled(RootDir);
-            if (ollama.Length > 0)
+            if (strataInfoLabel == null) return;
+            try
             {
-                cb.Enabled = true;
-                cb.Checked = true;
-                cb.ForeColor = Ink;
-                cb.Text = "Локальные модели Ollama — обнаружена: " + ollama;
+                StrataAssessment a = StrataPlanner.Assess(RootDir);
+                StrataHardware hw = a.Hardware;
+                string text = "Анализ ПК: ОЗУ " + hw.RamGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ, GPU: " + hw.GpuSummary()
+                    + ", свободно на " + hw.SystemDrive + " " + hw.SystemDriveFreeGb.ToString("0.#", CultureInfo.InvariantCulture) + " ГБ";
+                if (a.Planned != null)
+                {
+                    text += Environment.NewLine + "Рекомендация Strata: " + a.Planned.Title + " (" + a.Planned.ContextLabel + ")";
+                    if (a.Planned.Source == "pc-analysis" && !string.IsNullOrEmpty(a.Planned.WarningText)) text += " — " + a.Planned.WarningText;
+                    if (a.Running != null) text += "; сейчас запущена: " + a.Running.Title + " (" + a.Running.ModelId + ")";
+                }
+                if (a.CliPath.Length == 0) text += Environment.NewLine + "Strata Terminal не найден — установите с github.com/Niko1221/Strata; рекомендация рассчитана по ПК.";
+                strataInfoLabel.Text = text;
+                strataInfoLabel.ForeColor = OkColor;
             }
-            else
+            catch (Exception ex)
             {
-                cb.Checked = false;
-                cb.Enabled = false;
-                cb.ForeColor = Muted;
-                cb.Text = "Локальные модели Ollama — Ollama не обнаружена: настройки локального ИИ будут пропущены";
+                strataInfoLabel.Text = "Strata: не удалось выполнить анализ ПК (" + ex.Message + ")";
+                strataInfoLabel.ForeColor = WarnColor;
             }
         }
 
@@ -2521,7 +3350,7 @@ namespace OpenChamberAgentSetup
         private void InitializeComponent()
         {
             Text = "Установщик доработок агента OpenChamber";
-            ClientSize = new Size(840, 806);
+            ClientSize = new Size(840, 860);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -2546,14 +3375,14 @@ namespace OpenChamberAgentSetup
 
             Label subtitle = new Label();
             subtitle.AutoSize = true;
-            subtitle.Text = "Установщик для Windows 10/11 · конфигурация, навыки, темы, расширения, CUA и русификация";
+            subtitle.Text = "Установщик для Windows 10/11 · конфигурация, навыки, темы, расширения, CUA, русификация и локальные модели Strata";
             subtitle.Font = new Font("Segoe UI", 9.25f, FontStyle.Regular, GraphicsUnit.Point);
             subtitle.ForeColor = Color.FromArgb(201, 195, 181);
             subtitle.Location = new Point(28, 56);
             header.Controls.Add(subtitle);
 
             Label badge = new Label();
-            badge.Text = "v1.2.17";
+            badge.Text = "v1.2.18";
             badge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
             badge.BackColor = Accent;
             badge.ForeColor = Color.White;
@@ -2585,7 +3414,7 @@ namespace OpenChamberAgentSetup
                 { "extensions", "Расширения OpenChamber — файловая панель, расход DeepSeek / OpenAI / xAI, GPU-монитор" },
                 { "cua", "CUA Driver — установка драйвера и подключение MCP cua-driver к агенту" },
                 { "ru", "Русская локализация — комплект русификатора и патч установленной OpenChamber" },
-                { "ollama", "Локальные модели Ollama — Modelfile, лаунчеры и автозагрузка (только если Ollama установлена)" }
+                { "strata", "Локальные модели Strata — анализ ПК, рекомендация модели и настройка провайдера strata" }
             };
             int y = 136;
             for (int i = 0; i < items.GetLength(0); i++)
@@ -2650,17 +3479,26 @@ namespace OpenChamberAgentSetup
             appStatusLabel.ForeColor = Muted;
             Controls.Add(appStatusLabel);
 
+            strataInfoLabel = new Label();
+            strataInfoLabel.AutoSize = false;
+            strataInfoLabel.Location = new Point(26, 462);
+            strataInfoLabel.Size = new Size(790, 46);
+            strataInfoLabel.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point);
+            strataInfoLabel.ForeColor = OkColor;
+            strataInfoLabel.Text = "Анализ ПК для Strata…";
+            Controls.Add(strataInfoLabel);
+
             Label note = new Label();
             note.AutoSize = false;
-            note.Location = new Point(26, 464);
-            note.Size = new Size(790, 36);
+            note.Location = new Point(26, 512);
+            note.Size = new Size(790, 32);
             note.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point);
             note.ForeColor = Muted;
             note.Text = "API-ключи вводятся на следующем шаге (или «Настроить позже»). История чатов и веса моделей в установщик не входят. Существующие ключи и настройки сохраняются. Перед установкой закройте OpenChamber.";
             Controls.Add(note);
 
             progressBar = new ProgressBar();
-            progressBar.Location = new Point(26, 506);
+            progressBar.Location = new Point(26, 550);
             progressBar.Size = new Size(790, 14);
             progressBar.Minimum = 0;
             progressBar.Maximum = 100;
@@ -2669,7 +3507,7 @@ namespace OpenChamberAgentSetup
 
             statusLabel = new Label();
             statusLabel.AutoSize = false;
-            statusLabel.Location = new Point(26, 526);
+            statusLabel.Location = new Point(26, 570);
             statusLabel.Size = new Size(790, 22);
             statusLabel.Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
             statusLabel.ForeColor = Ink;
@@ -2677,7 +3515,7 @@ namespace OpenChamberAgentSetup
             Controls.Add(statusLabel);
 
             logBox = new TextBox();
-            logBox.Location = new Point(26, 556);
+            logBox.Location = new Point(26, 600);
             logBox.Size = new Size(790, 174);
             logBox.Multiline = true;
             logBox.ReadOnly = true;
@@ -2690,7 +3528,7 @@ namespace OpenChamberAgentSetup
 
             installButton = new Button();
             installButton.Text = "Установить";
-            installButton.Location = new Point(640, 746);
+            installButton.Location = new Point(640, 790);
             installButton.Size = new Size(176, 38);
             installButton.FlatStyle = FlatStyle.Flat;
             installButton.FlatAppearance.BorderSize = 0;
@@ -2702,7 +3540,7 @@ namespace OpenChamberAgentSetup
 
             closeButton = new Button();
             closeButton.Text = "Закрыть";
-            closeButton.Location = new Point(534, 746);
+            closeButton.Location = new Point(534, 790);
             closeButton.Size = new Size(94, 38);
             closeButton.FlatStyle = FlatStyle.Flat;
             closeButton.FlatAppearance.BorderColor = Border;
@@ -3098,7 +3936,7 @@ namespace OpenChamberAgentSetup
             optNote.Size = new Size(790, 64);
             optNote.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point);
             optNote.ForeColor = Muted;
-            optNote.Text = "Оптимизация после подключения: DeepSeek Flash 1214 — основная работа (build/plan/general/normal/reviewer — high, architect/security — max, простые агенты — low, docs/compaction/summary — none); DeepSeek Pro по умолчанию не используется; xAI Grok — резерв; если подключён только OpenAI — gpt-6-luna-flex. Мелкие задачи — локальная Ollama, если она установлена, иначе самый дешёвый из подключённых провайдеров.";
+            optNote.Text = "Оптимизация после подключения: DeepSeek Flash 1214 — основная работа (build/plan/general/normal/reviewer — high, architect/security — max); DeepSeek Pro по умолчанию не используется; xAI Grok — резерв; если подключён только OpenAI — gpt-6-luna-flex. Мелкие задачи и локальные агенты (worker/local/free, chat/control/docs/tester и др.) — локальная модель Strata (провайдер strata), подобранная по анализу ПК; без Strata — самый дешёвый из подключённых провайдеров.";
             Controls.Add(optNote);
 
             laterButton = new Button();

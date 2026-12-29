@@ -12,7 +12,7 @@ $ClaudeDir = Join-Path $HomeDir '.claude'
 $AgentsDir = Join-Path $HomeDir '.agents'
 $RuProject = if ($env:OPENCHAMBER_RU_DIR) { $env:OPENCHAMBER_RU_DIR } else { Join-Path (Split-Path $Project -Parent) 'openchamber-ru' }
 
-$Version = '1.2.17'
+$Version = '1.2.18'
 $Dist = Join-Path $Project 'dist'
 $Build = Join-Path $Project 'build'
 $Payload = Join-Path $Build 'payload'
@@ -120,9 +120,19 @@ $cfgOut = Join-Path $Payload 'config'
 New-Item -ItemType Directory -Force -Path $cfgOut | Out-Null
 Copy-Item -LiteralPath (Join-Path $OpenCodeDir 'AGENTS.md') -Destination (Join-Path $cfgOut 'AGENTS.md') -Force
 Copy-Item -LiteralPath (Join-Path $OpenCodeDir 'output-style.md') -Destination (Join-Path $cfgOut 'output-style.md') -Force
-Copy-FilesNoBak (Join-Path $OpenCodeDir 'commands') (Join-Path $cfgOut 'commands') '*.md'
+$commandsOut = Join-Path $cfgOut 'commands'
+New-Item -ItemType Directory -Force -Path $commandsOut | Out-Null
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $OpenCodeDir 'commands') -File -Filter '*.md') {
+    if ($f.Name -match '\.bak' -or $f.Name -ieq 'free.md') { continue }
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $commandsOut $f.Name) -Force
+}
 Copy-FilesNoBak (Join-Path $OpenCodeDir 'output-styles') (Join-Path $cfgOut 'output-styles') '*.md'
-Copy-FilesNoBak (Join-Path $OpenCodeDir 'plugins') (Join-Path $cfgOut 'plugins')
+$pluginsOut = Join-Path $cfgOut 'plugins'
+New-Item -ItemType Directory -Force -Path $pluginsOut | Out-Null
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $OpenCodeDir 'plugins') -File -ErrorAction SilentlyContinue) {
+    if ($f.Name -match '\.bak' -or $f.Name -ieq 'mode-switch.js') { continue }
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $pluginsOut $f.Name) -Force
+}
 $scriptsSrc = Join-Path $OpenCodeDir 'scripts'
 $scriptsOut = Join-Path $cfgOut 'scripts'
 New-Item -ItemType Directory -Force -Path $scriptsOut | Out-Null
@@ -158,15 +168,22 @@ if ($env:OPENAI_ADMIN_KEY -and $env:OPENAI_ADMIN_KEY.Trim().Length -ge 8) { $sec
 # MCP servers contain machine-specific paths and secrets; on merge an existing mcp block is preserved as-is.
 if ($liveCfg.PSObject.Properties.Name -contains 'mcp') { $liveCfg.PSObject.Properties.Remove('mcp') }
 Protect-Secrets $liveCfg ''
-if ($liveCfg.providers -and $liveCfg.providers.ollama -and $liveCfg.providers.ollama.settings) {
-    $liveCfg.providers.ollama.settings.apiKey = 'ollama-local'
+# Ollama integration removed; Strata local provider keeps its default local key.
+if ($liveCfg.providers -and ($liveCfg.providers.PSObject.Properties.Name -contains 'ollama')) {
+    $liveCfg.providers.PSObject.Properties.Remove('ollama')
+}
+if ($liveCfg.provider -and ($liveCfg.provider.PSObject.Properties.Name -contains 'ollama')) {
+    $liveCfg.provider.PSObject.Properties.Remove('ollama')
+}
+if ($liveCfg.providers -and $liveCfg.providers.strata -and $liveCfg.providers.strata.settings) {
+    $liveCfg.providers.strata.settings.apiKey = 'strata-local'
 }
 $templatePath = Join-Path $cfgOut 'opencode.template.json'
 $templateJson = $liveCfg | ConvertTo-Json -Depth 100
 [System.IO.File]::WriteAllText($templatePath, $templateJson, (New-Object System.Text.UTF8Encoding($false)))
 # sanity: template must be valid JSON and must not contain the preserve marker as an actual key name issue
 $check = Get-Content -LiteralPath $templatePath -Raw -Encoding UTF8 | ConvertFrom-Json
-if (-not $check.agents -or -not $check.providers.ollama) { throw 'Sanitized opencode template is missing expected sections' }
+if (-not $check.agents -or -not $check.providers.strata -or -not $check.providers.strata.settings) { throw 'Sanitized opencode template is missing expected sections (agents / providers.strata)' }
 
 # 2. Skills / Claude / .agents
 Write-Host 'Staging skills...'
@@ -222,15 +239,6 @@ foreach ($name in @('ru-RU.js', 'ru-flavor.js', 'reapply.js', 'native-ru.js', 'a
     Copy-Item -LiteralPath $from -Destination (Join-Path $ruOut $name) -Force
 }
 
-# 6. Ollama files (no weights)
-$ollamaOut = Join-Path $Payload 'ollama'
-New-Item -ItemType Directory -Force -Path $ollamaOut | Out-Null
-foreach ($f in Get-ChildItem -LiteralPath (Join-Path $OpenCodeDir 'ollama') -File) {
-    if ($f.Name -match '^Modelfile' -or $f.Name -eq 'qwen3-4b-fast.Modelfile' -or $f.Name -in @('README.md', 'start-ollama.cmd', 'start-ollama.vbs')) {
-        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $ollamaOut $f.Name) -Force
-    }
-}
-
 Copy-Item -LiteralPath (Join-Path $Project 'src\README-AGENT-SETUP.md') -Destination (Join-Path $Payload 'README-AGENT-SETUP.md') -Force
 
 # Secret scan: no live API key/token value may enter the payload.
@@ -263,7 +271,7 @@ $cscArgs = @(
     ('/resource:' + $zip + ',payload.zip'),
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll',
     '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
-    '/r:System.Web.Extensions.dll', '/r:System.Core.dll',
+    '/r:System.Web.Extensions.dll', '/r:System.Core.dll', '/r:System.Management.dll',
     (Join-Path $Project 'src\Installer.cs')
 )
 if ($icon) { $cscArgs = @('/win32icon:' + $icon) + $cscArgs }

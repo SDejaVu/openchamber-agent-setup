@@ -1,7 +1,7 @@
-# Smoke tests for OpenChamber Agent Setup 1.2.17. ASCII-only source.
+# Smoke tests for OpenChamber Agent Setup 1.2.18. ASCII-only source.
 $ErrorActionPreference = 'Stop'
 $Project = $PSScriptRoot
-$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.17.exe'
+$Exe = Join-Path $Project 'dist\OpenChamber-Agent-Setup-1.2.18.exe'
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Exe not found: $Exe" }
 
 $Base = Join-Path $env:LOCALAPPDATA 'Temp\opencode\oc-agent-setup-test'
@@ -31,14 +31,6 @@ function Read-Utf8([string]$Path) { return [System.IO.File]::ReadAllText($Path, 
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
 }
-function New-FakeOllama([string]$Root) {
-    $dir = Join-Path $Root 'AppData\Local\Programs\Ollama'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $exe = Join-Path $dir 'ollama.exe'
-    Write-Utf8NoBom $exe 'fake ollama for tests'
-    return $exe
-}
-
 $HomeDir = $env:USERPROFILE
 $LiveAssets = Join-Path $env:LOCALAPPDATA 'Programs\@openchamberelectron\resources\web-dist\assets'
 $LiveRuKit = Join-Path $HomeDir '.config\openchamber\ru-patch'
@@ -222,28 +214,30 @@ Assert-True ($dshRunner.Contains($freshForward + '/AppData/Local/MASS AI/dsh')) 
 Assert-True ($dshRunner.Contains('MASSAI_TOKEN') -and -not $dshRunner.Contains("'C:/Users/kot/AppData/Local/Programs/DeepSeek Harness MASS AI'") -and -not $dshRunner.Contains("'C:/Users/kot/AppData/Local/MASS AI/dsh'")) 'dsh runner has no foreign hardcoded profile paths'
 $scriptBak = Get-ChildItem (Join-Path $oc 'scripts') -Recurse -File | Where-Object { $_.Name -match '\.bak' }
 Assert-True (-not $scriptBak) 'backup files excluded from scripts'
-Assert-True ((Get-ChildItem (Join-Path $oc 'commands') -Filter '*.md').Count -eq 15) 'commands installed without free/normal (no Ollama)'
-Assert-NoFile (Join-Path $oc 'commands\free.md') 'no Ollama: free command not installed'
-Assert-NoFile (Join-Path $oc 'commands\normal.md') 'no Ollama: normal command not installed'
+Assert-True ((Get-ChildItem (Join-Path $oc 'commands') -Filter '*.md').Count -eq 16) 'commands installed without Ollama-only free command'
+Assert-NoFile (Join-Path $oc 'commands\free.md') 'Ollama-only free command not installed'
+Assert-File (Join-Path $oc 'commands\normal.md') 'normal command installed'
 Assert-NoFile (Join-Path $oc 'commands\review.md.bak-20261202-093846') 'backup files excluded from commands'
-Assert-NoFile (Join-Path $oc 'plugins\mode-switch.js') 'no Ollama: mode-switch plugin not installed'
+Assert-NoFile (Join-Path $oc 'plugins\mode-switch.js') 'Ollama mode-switch plugin not installed'
 Assert-File (Join-Path $oc 'output-styles\concise.md') 'output styles installed'
 $cfgText = Read-Utf8 (Join-Path $oc 'opencode.json')
 Assert-True (-not $cfgText.Contains('__PRESERVE__')) 'no preserve markers left in opencode.json'
 $cfg = $cfgText | ConvertFrom-Json
 Assert-True ($cfg.model -eq 'deepseek/deepseek-flash') 'model set'
-Assert-True ($cfg.small_model -eq 'deepseek/deepseek-flash') 'no Ollama: small_model falls back to main model'
-Assert-True (-not ($cfg.PSObject.Properties.Name -contains 'providers')) 'no Ollama: providers block removed'
+Assert-True ($cfg.small_model -match '^strata/.+') 'small_model points to Strata local model'
+$strataModel = $cfg.small_model.Substring('strata/'.Length)
+Assert-True (-not ($cfg.providers.PSObject.Properties.Name -contains 'ollama')) 'no Ollama provider configured'
+Assert-True ($cfg.providers.strata.settings.baseURL -eq 'http://127.0.0.1:8080/v1' -and $cfg.providers.strata.settings.apiKey -eq 'strata-local') 'Strata provider defaults configured'
+Assert-True ($cfg.providers.strata.models.PSObject.Properties.Name -contains $strataModel) 'Strata provider contains recommended model'
+Assert-True ($cfg.providers.strata.models.$strataModel.limit.context -gt 0 -and $cfg.providers.strata.models.$strataModel.capabilities.tools -eq $true) 'Strata model config has context limit and tools'
 Assert-True ($cfg.agents.PSObject.Properties.Name -contains 'reviewer') 'agents present'
 Assert-True ($cfg.agents.build.model -eq 'deepseek/deepseek-flash#high') '1214 routing: build = high'
 Assert-True ($cfg.agents.plan.model -eq 'deepseek/deepseek-flash#high' -and $cfg.agents.general.model -eq 'deepseek/deepseek-flash#high') '1214 routing: plan/general = high'
 Assert-True ($cfg.agents.reviewer.model -eq 'deepseek/deepseek-flash#high') '1214 routing: reviewer = high (not Pro)'
 Assert-True ($cfg.agents.architect.model -eq 'deepseek/deepseek-flash#max' -and $cfg.agents.security.model -eq 'deepseek/deepseek-flash#max') '1214 routing: architect/security = max'
-Assert-True ($cfg.agents.chat.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.control.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.tester.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.researcher.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.explore.model -eq 'deepseek/deepseek-flash#low') '1214 routing: chat/control/tester/researcher/explore = low'
-Assert-True ($cfg.agents.docs.model -eq 'deepseek/deepseek-flash#none' -and $cfg.agents.compaction.model -eq 'deepseek/deepseek-flash#none' -and $cfg.agents.summary.model -eq 'deepseek/deepseek-flash#none') '1214 routing: docs/compaction/summary = none'
-Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'local') 'no Ollama: local agent removed'
-Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'free') 'no Ollama: free agent removed'
-Assert-True ($cfg.agents.PSObject.Properties.Name -notcontains 'worker') 'no Ollama: worker agent removed'
+Assert-True ($cfg.agents.chat.model -eq $cfg.small_model -and $cfg.agents.control.model -eq $cfg.small_model -and $cfg.agents.tester.model -eq $cfg.small_model -and $cfg.agents.researcher.model -eq $cfg.small_model -and $cfg.agents.explore.model -eq $cfg.small_model) 'local agents: chat/control/tester/researcher/explore = Strata'
+Assert-True ($cfg.agents.docs.model -eq $cfg.small_model -and $cfg.agents.compaction.model -eq $cfg.small_model -and $cfg.agents.summary.model -eq $cfg.small_model) 'local agents: docs/compaction/summary = Strata'
+Assert-True ($cfg.agents.local.model -eq $cfg.small_model -and $cfg.agents.free.model -eq $cfg.small_model -and $cfg.agents.worker.model -eq $cfg.small_model) 'local agents: local/free/worker = Strata'
 Assert-True ($cfg.permissions.Count -gt 20) 'permissions present'
 Assert-True ($cfg.instructions -contains '~/.config/opencode/output-style.md') 'instructions present'
 Assert-True ($cfg.provider.deepseek.options.apiKey -eq '') 'fresh config has empty deepseek key'
@@ -260,7 +254,12 @@ Assert-True (Test-Path -LiteralPath (Join-Path $fresh '.claude\skills\code-revie
 Assert-True (Test-Path -LiteralPath (Join-Path $fresh '.claude\skills\room-cli\SKILL.md')) '.claude room-cli skill installed'
 Assert-True (Test-Path -LiteralPath (Join-Path $fresh '.claude\commands\review.md')) '.claude commands installed'
 Assert-True ((Get-ChildItem (Join-Path $fresh '.agents\skills') -Directory).Count -ge 30) '.agents skills installed'
-Assert-NoFile (Join-Path $oc 'ollama\README.md') 'no Ollama: ollama files not installed'
+Assert-True ($log.Contains('Strata: CPU:') -and $log.Contains('providers.strata')) 'Strata PC analysis logged'
+Assert-True ($log.Contains('strata launch') -and $log.Contains('--yes --no-tui')) 'Strata recommendation launch command logged'
+Assert-File (Join-Path $oc 'STRATA.md') 'Strata recommendation file written'
+$strataMd = Read-Utf8 (Join-Path $oc 'STRATA.md')
+Assert-True ($strataMd.Contains($strataModel) -and $strataMd.Contains('CPU:') -and $strataMd.Contains('strata launch')) 'Strata file contains PC analysis and model'
+Assert-NoFile (Join-Path $oc 'ollama') 'no Ollama: ollama dir not installed'
 Assert-NoFile (Join-Path $fresh 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Ollama (local LLM).vbs') 'no Ollama: ollama autostart not installed'
 Assert-NoFile (Join-Path $fresh '.local\share\opencode\opencode.db') 'skip API: credential db not touched/created'
 
@@ -272,6 +271,8 @@ Assert-True ($settings.lightThemeId -eq 'claude-light' -and $settings.darkThemeI
 Assert-True (($settings.usageDropdownProviders -contains 'deepseek') -and ($settings.usageDropdownProviders -contains 'xai') -and ($settings.usageDropdownProviders -contains 'ext-openai-usage') -and ($settings.usageDropdownProviders -contains 'ext-xai-usage')) 'fresh settings include built-in and extension usage providers'
 $prefs = (Read-Utf8 (Join-Path $och 'preferences.json')) | ConvertFrom-Json
 Assert-True ($prefs.fields.lightThemeId.value -eq 'claude-light' -and $prefs.fields.darkThemeId.value -eq 'claude-dark') 'theme ids in preferences.json'
+Assert-True ($settings.smallModelOverride -eq $cfg.small_model -and $settings.smallModelUseDefault -eq $false) 'OpenChamber settings small model = Strata'
+Assert-True ($prefs.fields.smallModelOverride.value -eq $cfg.small_model -and $prefs.fields.smallModelUseDefault.value -eq $false) 'OpenChamber preferences small model = Strata'
 Assert-True (($prefs.fields.usageDropdownProviders.value -contains 'ext-openai-usage') -and ($prefs.fields.usageDropdownProviders.value -contains 'ext-xai-usage')) 'fresh preferences include extension usage providers'
 foreach ($ext in @('files-nav', 'deepseek-usage', 'openai-usage', 'xai-usage', 'openchamber-nvitop')) {
     Assert-True (Test-Path -LiteralPath (Join-Path $och ("extensions\{0}" -f $ext))) ("extension $ext installed")
@@ -343,7 +344,7 @@ Start-Sleep -Milliseconds 400
 
 Assert-File (Join-Path $och 'AGENT-SETUP-README.md') 'installed README copied'
 $setupReadme = Read-Utf8 (Join-Path $och 'AGENT-SETUP-README.md')
-Assert-True ($setupReadme.Contains('1.2.17')) 'installed README mentions version 1.2.17'
+Assert-True ($setupReadme.Contains('1.2.18')) 'installed README mentions version 1.2.18'
 
 # Idempotence on fresh profile (ru only).
 $katexBackupHash = (Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash
@@ -355,12 +356,11 @@ Assert-True ($log2 -match '\[=\]') 'second ru run reports already patched points
 Assert-True ((Get-FileHash -LiteralPath (Join-Path $bdirRu $KatexName) -Algorithm SHA256).Hash -eq $katexBackupHash) 'versioned backup untouched on second run'
 Assert-NoFile (Join-Path $kit 'watch-ru.pid') 'stale pid file cleaned by second run'
 
-# ---------- Test 2: merge with existing config, Ollama installed ----------
-Write-Host 'Test 2: merge with existing setup + detected Ollama...'
+# ---------- Test 2: merge with existing config, Strata recommendation ----------
+Write-Host 'Test 2: merge with existing setup, legacy Ollama cleanup + Strata...'
 $exist = Join-Path $Base 'existing-profile'
 $existApp = Join-Path $Base 'existing-app'
 $existAssets = New-FakeApp $existApp
-$existOllama = New-FakeOllama $exist
 $eoc = Join-Path $exist '.config\opencode'
 $eoch = Join-Path $exist '.config\openchamber'
 New-Item -ItemType Directory -Force -Path (Join-Path $eoc 'commands'), (Join-Path $eoc 'skills\my-custom'), (Join-Path $eoch 'extensions\openai-usage'), (Join-Path $eoch 'extensions\other-ext') | Out-Null
@@ -369,6 +369,8 @@ Write-Utf8NoBom (Join-Path $eoc 'opencode.json') @'
   "model": "old/model",
   "customTop": "keep-me",
   "provider": { "deepseek": { "options": { "apiKey": "sk-existing-1234567890" } }, "xai": { "options": { "apiKey": "xai-existing-1234567890" } } },
+  "providers": { "ollama": { "settings": { "apiKey": "ollama-local" } } },
+  "agents": { "local": { "model": "ollama/qwen3-4b-local", "description": "old local" } },
   "mcp": { "servers": { "sgai": { "type": "remote", "headers": { "X-API-Key": "sgai-existing-key" } } } }
 }
 '@
@@ -406,15 +408,19 @@ Assert-True ($ecfg.provider.xai.options.apiKey -eq 'xai-existing-1234567890') 'e
 Assert-True ($ecfg.mcp.servers.sgai.headers.'X-API-Key' -eq 'sgai-existing-key') 'existing mcp sgai preserved'
 Assert-True ($ecfg.mcp.servers.'cua-driver'.command[0] -eq (Join-Path $exist 'AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe')) 'cua-driver MCP added next to existing mcp'
 Assert-True ($ecfg.agents.PSObject.Properties.Name -contains 'reviewer') 'agents merged'
-Assert-True ($ecfg.agents.PSObject.Properties.Name -contains 'local') 'Ollama detected: local agent kept'
-Assert-True ($ecfg.providers.ollama.settings.apiKey -eq 'ollama-local') 'Ollama detected: provider kept'
-Assert-True ($ecfg.small_model -eq 'ollama/qwen3-4b-local') 'Ollama detected: small_model local'
-Assert-File (Join-Path $eoc 'plugins\mode-switch.js') 'Ollama detected: mode-switch plugin installed'
-Assert-File (Join-Path $eoc 'commands\free.md') 'Ollama detected: free command installed'
-Assert-File (Join-Path $eoc 'ollama\README.md') 'Ollama detected: ollama files installed'
+Assert-True ($ecfg.agents.PSObject.Properties.Name -contains 'local') 'Strata: local agent present'
+Assert-True (-not ($ecfg.providers.PSObject.Properties.Name -contains 'ollama')) 'legacy Ollama provider removed from merged config'
+Assert-True ($ecfg.small_model -match '^strata/.+') 'Strata: small_model points to local Strata model'
+$existStrataModel = $ecfg.small_model.Substring('strata/'.Length)
+Assert-True ($ecfg.providers.strata.models.PSObject.Properties.Name -contains $existStrataModel) 'Strata: provider contains model from small_model'
+Assert-True ($ecfg.agents.local.model -eq $ecfg.small_model -and $ecfg.agents.free.model -eq $ecfg.small_model -and $ecfg.agents.worker.model -eq $ecfg.small_model) 'Strata: local/free/worker agents use Strata model'
+Assert-True ($ecfg.agents.chat.model -eq $ecfg.small_model -and $ecfg.agents.docs.model -eq $ecfg.small_model) 'Strata: small agents use Strata model'
+Assert-NoFile (Join-Path $eoc 'plugins\mode-switch.js') 'no Ollama: mode-switch plugin not installed'
+Assert-NoFile (Join-Path $eoc 'commands\free.md') 'no Ollama: free command not installed'
+Assert-NoFile (Join-Path $eoc 'ollama') 'no Ollama: ollama dir not installed'
 $ollamaVbs = Join-Path $exist 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Ollama (local LLM).vbs'
-Assert-File $ollamaVbs 'Ollama detected: ollama autostart installed'
-Assert-True ((Read-Utf8 $ollamaVbs).Contains($exist)) 'ollama autostart path adapted to target profile'
+Assert-NoFile $ollamaVbs 'no Ollama: ollama autostart not installed'
+Assert-File (Join-Path $eoc 'STRATA.md') 'Strata: recommendation file written'
 Assert-CuaInstalled $exist 'existing'
 Assert-True (Test-Path -LiteralPath (Join-Path $eoc 'commands\old-command.md')) 'old command not deleted'
 Assert-True (Test-Path -LiteralPath (Join-Path $eoc 'skills\my-custom\SKILL.md')) 'custom skill not deleted'
@@ -441,6 +447,7 @@ Assert-True ($eset.customSetting -eq 'keep' -and $eset.lightThemeId -eq 'claude-
 Assert-True (($eset.usageDropdownProviders -contains 'deepseek') -and ($eset.usageDropdownProviders -contains 'xai') -and ($eset.usageDropdownProviders -contains 'ext-openai-usage') -and ($eset.usageDropdownProviders -contains 'ext-xai-usage')) 'usage provider list keeps existing entries and adds extension providers'
 $eprefs = (Read-Utf8 (Join-Path $eoch 'preferences.json')) | ConvertFrom-Json
 Assert-True ($eprefs.fields.notifyOnSubtasks.value -eq $true -and $eprefs.fields.lightThemeId.value -eq 'claude-light') 'preferences merged and theme updated'
+Assert-True ($eset.smallModelOverride -eq $ecfg.small_model -and $eprefs.fields.smallModelOverride.value -eq $ecfg.small_model) 'existing OpenChamber small model updated to Strata'
 Assert-True (($eprefs.fields.usageDropdownProviders.value -contains 'deepseek') -and ($eprefs.fields.usageDropdownProviders.value -contains 'ext-openai-usage') -and ($eprefs.fields.usageDropdownProviders.value -contains 'ext-xai-usage')) 'preferences usage provider list adds extension providers'
 Assert-KatexPatched $existAssets 'existing-profile katex'
 Assert-File (Join-Path $eoch 'ru-patch\watch-config.json') 'existing-profile watch config created'
@@ -613,17 +620,16 @@ try {
     Assert-True $ready 'mock provider API started'
     $mockBase = "http://127.0.0.1:$port"
 
-    # 4a. All three providers + Ollama installed.
+    # 4a. All three providers + Strata integration.
     $pp = Join-Path $Base 'provider-profile'
     $ppApp = Join-Path $Base 'provider-app'
     $null = New-FakeApp $ppApp
-    $null = New-FakeOllama $pp
     $ppDb = New-CredDb $pp
     Invoke-Sql $ppDb "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES ('old-ds','deepseek','Old DeepSeek','{""type"":""key"",""key"":""old-ds-key""}',NULL,NULL,1,1,1);"
     Invoke-Sql $ppDb "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES ('old-xai','xai','Old xAI','{""type"":""key"",""key"":""old-xai-key""}',NULL,NULL,1,1,1);"
     $ppLog = Join-Path $Base 'provider-all.log'
     $adminKey = 'sk-admin-test-1234567890'
-    $code = Invoke-Setup $pp $ppApp $ppLog 'config,ollama' @('/mock-api=' + $mockBase, '/deepseek=sk-test-deepseek', '/xai=xai-test-xai', '/openai=sk-test-openai', '/openai-admin=' + $adminKey)
+    $code = Invoke-Setup $pp $ppApp $ppLog 'config,strata' @('/mock-api=' + $mockBase, '/deepseek=sk-test-deepseek', '/xai=xai-test-xai', '/openai=sk-test-openai', '/openai-admin=' + $adminKey)
     Assert-True ($code -eq 0) "provider all exit code 0 (got $code)"
     $ppLogText = Read-Utf8 $ppLog
     Assert-True ($ppLogText -notmatch '\[!\]') 'provider all has no warnings'
@@ -653,47 +659,54 @@ try {
     Assert-True ($cfg.provider.xai.options.apiKey -eq 'xai-test-xai') 'xai key saved in opencode.json'
     Assert-True ($cfg.provider.openai.options.apiKey -eq 'sk-test-openai') 'openai key saved in opencode.json'
     Assert-True ($cfg.model -eq 'deepseek/deepseek-flash') 'optimized main model = deepseek-flash'
-    Assert-True ($cfg.small_model -eq 'ollama/qwen3-4b-local') 'optimized small model = local Ollama'
+    Assert-True ($cfg.small_model -match '^strata/.+') 'optimized small model = local Strata model'
+    $ppStrataRef = $cfg.small_model
+    $ppStrataModel = $ppStrataRef.Substring('strata/'.Length)
+    Assert-True ($cfg.providers.strata.models.PSObject.Properties.Name -contains $ppStrataModel) 'optimized Strata provider contains small_model'
+    Assert-True (-not ($cfg.providers.PSObject.Properties.Name -contains 'ollama')) 'optimized config has no Ollama provider'
     Assert-True ($cfg.agents.normal.model -eq 'deepseek/deepseek-flash#high') 'optimized normal agent = 1214 high'
     Assert-True ($cfg.agents.reviewer.model -eq 'deepseek/deepseek-flash#high') 'optimized reviewer = 1214 high'
     Assert-True ($cfg.agents.architect.model -eq 'deepseek/deepseek-flash#max' -and $cfg.agents.security.model -eq 'deepseek/deepseek-flash#max') 'optimized architect/security = 1214 max'
     Assert-True ($cfg.agents.build.model -eq 'deepseek/deepseek-flash#high' -and $cfg.agents.plan.model -eq 'deepseek/deepseek-flash#high' -and $cfg.agents.general.model -eq 'deepseek/deepseek-flash#high') 'optimized build/plan/general = 1214 high'
-    Assert-True ($cfg.agents.chat.model -eq 'deepseek/deepseek-flash#low' -and $cfg.agents.explore.model -eq 'deepseek/deepseek-flash#low') 'optimized chat/explore = 1214 low'
-    foreach ($n in @('control', 'tester', 'researcher')) { Assert-True ($cfg.agents.$n.model -eq 'deepseek/deepseek-flash#low') ("optimized agent " + $n + " = 1214 low") }
-    foreach ($n in @('docs', 'compaction', 'summary')) { Assert-True ($cfg.agents.$n.model -eq 'deepseek/deepseek-flash#none') ("optimized agent " + $n + " = 1214 none") }
-    Assert-True ($cfg.agents.local.model -eq 'ollama/qwen3-4b-local' -and $cfg.agents.free.model -eq 'ollama/qwen3-4b-uncensored' -and $cfg.agents.worker.model -eq 'ollama/qwen3-4b-40k') 'optimized local agents preserved'
+    Assert-True ($cfg.agents.chat.model -eq $ppStrataRef -and $cfg.agents.explore.model -eq $ppStrataRef) 'optimized chat/explore = Strata local'
+    foreach ($n in @('control', 'tester', 'researcher')) { Assert-True ($cfg.agents.$n.model -eq $ppStrataRef) ("optimized agent " + $n + " = Strata local") }
+    foreach ($n in @('docs', 'compaction', 'summary')) { Assert-True ($cfg.agents.$n.model -eq $ppStrataRef) ("optimized agent " + $n + " = Strata local") }
+    Assert-True ($cfg.agents.local.model -eq $ppStrataRef -and $cfg.agents.free.model -eq $ppStrataRef -and $cfg.agents.worker.model -eq $ppStrataRef) 'optimized local agents use Strata'
     $pset = (Read-Utf8 (Join-Path $pp '.config\openchamber\settings.json')) | ConvertFrom-Json
     Assert-True ($pset.defaultModel -eq 'deepseek/deepseek-flash' -and $pset.chatsDefaultModel -eq 'deepseek/deepseek-flash') 'OpenChamber settings default model optimized'
-    Assert-True ($pset.smallModelOverride -eq 'ollama/qwen3-4b-local' -and $pset.smallModelUseDefault -eq $false) 'OpenChamber settings small model optimized'
+    Assert-True ($pset.smallModelOverride -eq $ppStrataRef -and $pset.smallModelUseDefault -eq $false) 'OpenChamber settings small model optimized'
     Assert-True ($pset.fallbackModel -eq 'xai/grok-4.3') 'OpenChamber settings fallback = xAI Grok'
     $pprefs = (Read-Utf8 (Join-Path $pp '.config\openchamber\preferences.json')) | ConvertFrom-Json
-    Assert-True ($pprefs.fields.defaultModel.value -eq 'deepseek/deepseek-flash' -and $pprefs.fields.fallbackModel.value -eq 'xai/grok-4.3' -and $pprefs.fields.smallModelOverride.value -eq 'ollama/qwen3-4b-local') 'preferences models optimized'
+    Assert-True ($pprefs.fields.defaultModel.value -eq 'deepseek/deepseek-flash' -and $pprefs.fields.fallbackModel.value -eq 'xai/grok-4.3' -and $pprefs.fields.smallModelOverride.value -eq $ppStrataRef) 'preferences models optimized'
     Assert-True ($pprefs.fields.lastUsedEfforts.value.'deepseek/deepseek-flash' -eq 'high') 'preferences deepseek-flash effort high'
     Assert-True (($pprefs.fields.recentEfforts.value.'deepseek/deepseek-flash' -join ',') -eq 'high,low,max,none') 'preferences deepseek-flash recent efforts include all variants'
 
-    # 4b. OpenAI only, no Ollama.
+    # 4b. OpenAI only + Strata: paid work on cheapest OpenAI model, local agents on Strata.
     $po = Join-Path $Base 'provider-openai'
     $poApp = Join-Path $Base 'provider-openai-app'
     $null = New-FakeApp $poApp
     $poDb = New-CredDb $po
     $poLog = Join-Path $Base 'provider-openai.log'
-    $code = Invoke-Setup $po $poApp $poLog 'config' @('/mock-api=' + $mockBase, '/openai=sk-test-openai')
+    $code = Invoke-Setup $po $poApp $poLog 'config,strata' @('/mock-api=' + $mockBase, '/openai=sk-test-openai')
     Assert-True ($code -eq 0) "provider openai exit code 0 (got $code)"
     $poRows = @(Get-CredRows $poDb)
     Assert-True ($poRows.Count -eq 1 -and $poRows[0].integration_id -eq 'openai' -and $poRows[0].active -eq 1) 'openai-only: one active openai credential'
     $ocfg = (Read-Utf8 (Join-Path $po '.config\opencode\opencode.json')) | ConvertFrom-Json
     Assert-True ($ocfg.model -eq 'openai/gpt-6-luna-flex') 'openai-only: cheapest OpenAI main model selected'
-    Assert-True ($ocfg.small_model -eq 'openai/gpt-6-luna-flex') 'openai-only: small model = cheapest OpenAI'
+    Assert-True ($ocfg.small_model -match '^strata/.+') 'openai-only: small model stays on local Strata'
+    $poStrataRef = $ocfg.small_model
+    Assert-True ($ocfg.providers.strata.models.PSObject.Properties.Name -contains $poStrataRef.Substring('strata/'.Length)) 'openai-only: Strata provider configured for small model'
+    Assert-True (-not ($ocfg.providers.PSObject.Properties.Name -contains 'ollama')) 'openai-only: no Ollama provider'
     Assert-True ($ocfg.agents.reviewer.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.architect.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.security.model -eq 'openai/gpt-6-luna-flex') 'openai-only: review/architect/security on cheapest OpenAI model'
-    Assert-True ($ocfg.agents.normal.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.control.model -eq 'openai/gpt-6-luna-flex') 'openai-only: normal/control on cheapest OpenAI model'
-    Assert-True (-not ($ocfg.PSObject.Properties.Name -contains 'providers')) 'openai-only: no Ollama provider config'
-    Assert-True ($ocfg.agents.PSObject.Properties.Name -notcontains 'local' -and $ocfg.agents.PSObject.Properties.Name -notcontains 'free' -and $ocfg.agents.PSObject.Properties.Name -notcontains 'worker') 'openai-only: local agents removed'
+    Assert-True ($ocfg.agents.normal.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.build.model -eq 'openai/gpt-6-luna-flex' -and $ocfg.agents.plan.model -eq 'openai/gpt-6-luna-flex') 'openai-only: normal/build/plan on cheapest OpenAI model'
+    Assert-True ($ocfg.agents.chat.model -eq $poStrataRef -and $ocfg.agents.control.model -eq $poStrataRef -and $ocfg.agents.tester.model -eq $poStrataRef -and $ocfg.agents.docs.model -eq $poStrataRef) 'openai-only: small agents on Strata'
+    Assert-True ($ocfg.agents.local.model -eq $poStrataRef -and $ocfg.agents.free.model -eq $poStrataRef -and $ocfg.agents.worker.model -eq $poStrataRef) 'openai-only: local agents use Strata'
     Assert-NoFile (Join-Path $po '.config\opencode\plugins\mode-switch.js') 'openai-only: mode-switch plugin not installed'
     $oset = (Read-Utf8 (Join-Path $po '.config\openchamber\settings.json')) | ConvertFrom-Json
-    Assert-True ($oset.defaultModel -eq 'openai/gpt-6-luna-flex' -and $oset.smallModelOverride -eq 'openai/gpt-6-luna-flex') 'openai-only: OpenChamber settings optimized'
+    Assert-True ($oset.defaultModel -eq 'openai/gpt-6-luna-flex' -and $oset.smallModelOverride -eq $poStrataRef) 'openai-only: OpenChamber settings optimized'
     Assert-True (-not ($oset.PSObject.Properties.Name -contains 'fallbackModel')) 'openai-only: no fallback when single provider'
     $oprefs = (Read-Utf8 (Join-Path $po '.config\openchamber\preferences.json')) | ConvertFrom-Json
-    Assert-True ($oprefs.fields.defaultModel.value -eq 'openai/gpt-6-luna-flex' -and -not ($oprefs.fields.PSObject.Properties.Name -contains 'fallbackModel')) 'openai-only: preferences optimized'
+    Assert-True ($oprefs.fields.defaultModel.value -eq 'openai/gpt-6-luna-flex' -and $oprefs.fields.smallModelOverride.value -eq $poStrataRef -and -not ($oprefs.fields.PSObject.Properties.Name -contains 'fallbackModel')) 'openai-only: preferences optimized'
 
     # 4c. Invalid key: API returns 401, installer fails and stores nothing.
     $pb = Join-Path $Base 'provider-bad'
